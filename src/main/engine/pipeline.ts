@@ -281,12 +281,16 @@ class DictationPipeline extends EventEmitter {
 
       this.setState('delivering')
       if (settings.paste.autoPaste) {
-        await deliverText({
+        const delivery = await deliverText({
           text: processed.text,
           method: settings.paste.method,
           restoreClipboardMs: settings.paste.restoreClipboardMs,
+          excludeFromClipboardHistory: settings.paste.excludeFromClipboardHistory,
           target: session.context.target
         })
+        // A guarded fallback (elevated app, lost focus, stuck modifier...) is
+        // not an error: the text is on the clipboard, tell the user why.
+        if (!delivery.pasted && delivery.detail) this.toast('info', delivery.detail)
       }
 
       const recordId = insertTranscription({

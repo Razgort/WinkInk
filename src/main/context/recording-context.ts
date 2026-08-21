@@ -28,7 +28,7 @@ export function captureContext(): RecordingContext {
   const window = getForegroundWindow()
   if (!window) return EMPTY
   return {
-    target: { hwnd: window.hwnd, processName: window.processName },
+    target: { hwnd: window.hwnd, processId: window.processId, processName: window.processName },
     appName: window.processName || null,
     appPath: window.processPath || null,
     windowTitle: window.title || null
