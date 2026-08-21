@@ -1,8 +1,8 @@
 import type { Settings } from '@shared/types'
 
 export interface TranscribeRequest {
-  /** 16 kHz mono PCM WAV on disk. */
-  wavPath: string
+  /** 16 kHz mono PCM WAV bytes. Encoded in memory so segments never hit disk. */
+  wav: Buffer
   language: string
   translate: boolean
   /** Personal dictionary + user prompt, fed to the decoder as context. */

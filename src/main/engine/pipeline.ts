@@ -1,12 +1,17 @@
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { unlink } from 'node:fs/promises'
+import { writeFile, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import { scoped } from '../logger'
+import { paths } from '../paths'
 import { settingsStore } from '../settings/store'
 import { RecordingBuffer } from '../audio/recording-buffer'
+import { AUDIBLE_RMS_FLOOR, recordCaptureLatency } from '../audio/capture-metrics'
+import { encodeWav } from '../audio/wav'
 import { captureContext, type RecordingContext } from '../context/recording-context'
 import { deliverText } from '../delivery/cursor-paster'
 import { processTranscript, buildInitialPrompt } from '../postprocess/text-pipeline'
+import { LiveTranscriber } from './live-transcriber'
 import { insertTranscription } from '../db/history-repo'
 import { modelManager } from './sidecar/model-manager'
 import { whisperRuntime } from './sidecar/whisper-runtime'
@@ -19,15 +24,33 @@ type ToastKind = ToastMessage['kind']
 
 const log = scoped('pipeline')
 
+type SessionTrigger = 'push-to-talk' | 'toggle'
+
+/**
+ * Capture latency probes (quality-roadmap P4.1). All deltas are relative to
+ * the arming transition, which for push-to-talk sits `pushToTalkHoldMs` after
+ * the physical key-down — the hook callback itself must stay allocation-free,
+ * so the stamp is taken here, not in the hook.
+ */
+interface SessionTiming {
+  armedAt: number
+  streamReadyMs: number | null
+  firstChunkMs: number | null
+  firstAudibleMs: number | null
+}
+
 interface Session {
   id: string
   buffer: RecordingBuffer
   context: RecordingContext
+  trigger: SessionTrigger
+  timing: SessionTiming
   abort: AbortController
   maxDurationTimer: NodeJS.Timeout | null
   /** Resolved when the renderer confirms it has flushed the last chunk. */
   audioEnded: Promise<void>
   resolveAudioEnded: () => void
+  live: LiveTranscriber | null
 }
 
 export interface PipelineEvents {
@@ -63,7 +86,8 @@ class DictationPipeline extends EventEmitter {
       sessionId: this.session?.id ?? null,
       startedAt: this.session?.buffer.startedAt ?? null,
       message: this.message,
-      lastText: this.lastText
+      lastText: this.lastText,
+      liveText: this.session?.live?.displayText || null
     }
   }
 
@@ -113,6 +137,9 @@ class DictationPipeline extends EventEmitter {
 
   /** Human-readable reason the pipeline cannot run, or null when it can. */
   readinessProblem(settings: Settings = settingsStore.get()): string | null {
+    if (whisperRuntime.installing) {
+      return 'The speech engine is being updated. Try again in a moment.'
+    }
     if (!whisperRuntime.isInstalled()) {
       return 'The speech engine is not installed yet. Open Models to download it.'
     }
@@ -139,7 +166,7 @@ class DictationPipeline extends EventEmitter {
     // there would race the in-flight session.
   }
 
-  async start(): Promise<void> {
+  async start(trigger: SessionTrigger = 'toggle'): Promise<void> {
     if (this.state !== 'idle' && this.state !== 'error') return
 
     const settings = settingsStore.get()
@@ -150,28 +177,47 @@ class DictationPipeline extends EventEmitter {
       return
     }
 
+    const armedAt = Date.now()
     const id = randomUUID()
+
+    // Ask the renderer for the stream before anything else: getUserMedia
+    // dominates key-down -> first-frame latency (P4.2). Everything between
+    // this emit and the session assignment below is synchronous, so no chunk
+    // can arrive before the session exists.
+    this.setState('arming')
+    this.emit('audioStart', { sessionId: id, deviceId: settings.inputDeviceId })
+
     let resolveAudioEnded: () => void = () => undefined
     const audioEnded = new Promise<void>((resolve) => {
       resolveAudioEnded = resolve
     })
 
+    const buffer = new RecordingBuffer(id)
+    const abort = new AbortController()
     this.session = {
       id,
-      buffer: new RecordingBuffer(id),
+      buffer,
       context: captureContext(),
-      abort: new AbortController(),
+      trigger,
+      timing: { armedAt, streamReadyMs: null, firstChunkMs: null, firstAudibleMs: null },
+      abort,
       maxDurationTimer: null,
       audioEnded,
-      resolveAudioEnded
+      resolveAudioEnded,
+      live: settings.streaming.enabled
+        ? new LiveTranscriber(
+            buffer,
+            abort.signal,
+            (samples, carry, signal) => this.transcribeWindow(samples, carry, signal),
+            () => this.emit('status', this.status()),
+            settings.streaming
+          )
+        : null
     }
 
-    this.setState('arming')
     // Warm in the background: the user can start speaking while the model
     // loads, and stop() waits for it before transcribing.
     void this.prewarm()
-
-    this.emit('audioStart', { sessionId: id, deviceId: settings.inputDeviceId })
     this.setState('recording')
     log.info(`session ${id} recording, target=${this.session.context.appName ?? 'unknown'}`)
 
@@ -184,10 +230,36 @@ class DictationPipeline extends EventEmitter {
     }
   }
 
+  /** The renderer's capture graph is wired and producing. */
+  markStreamReady(sessionId: string): void {
+    const session = this.session
+    if (session?.id !== sessionId) return
+    if (session.timing.streamReadyMs === null) {
+      session.timing.streamReadyMs = Date.now() - session.timing.armedAt
+    }
+  }
+
+  /**
+   * Level batches double as the first-audible-frame probe: the renderer
+   * already computes the RMS for the meter, so no extra pass here.
+   */
+  noteLevel(sessionId: string, rms: number): void {
+    const session = this.session
+    if (session?.id !== sessionId) return
+    if (session.timing.firstAudibleMs === null && rms >= AUDIBLE_RMS_FLOOR) {
+      session.timing.firstAudibleMs = Date.now() - session.timing.armedAt
+    }
+  }
+
   /** Audio arriving from the renderer capture graph. */
   pushChunk(sessionId: string, samples: Float32Array): void {
-    if (this.session?.id !== sessionId) return
-    this.session.buffer.append(samples)
+    const session = this.session
+    if (session?.id !== sessionId) return
+    if (session.timing.firstChunkMs === null) {
+      session.timing.firstChunkMs = Date.now() - session.timing.armedAt
+    }
+    session.buffer.append(samples)
+    session.live?.push(samples)
   }
 
   /** The renderer has flushed everything it had for this session. */
@@ -216,12 +288,35 @@ class DictationPipeline extends EventEmitter {
     session.abort.abort()
     this.emit('audioStop', { sessionId: session.id })
     this.session = null
+    await session.live?.dispose()
     if (message) {
       this.setState('error', message)
       this.toast('error', message)
     } else {
       this.setState('idle')
     }
+  }
+
+  /** One window decode for the live transcriber: warm engine, slice → text. */
+  private async transcribeWindow(
+    samples: Float32Array,
+    carry: string,
+    signal: AbortSignal
+  ): Promise<string> {
+    const settings = settingsStore.get()
+    const modelId = settings.activeModelId
+    if (!modelId) throw new TranscriptionError('No transcription model selected.')
+    if (this.warming) await this.warming
+    await this.engine.warm(modelId, modelManager.pathFor(modelId), settings)
+    const result = await this.engine.transcribe({
+      wav: encodeWav(samples),
+      language: settings.language,
+      translate: settings.translateToEnglish,
+      initialPrompt: buildInitialPrompt(settings, carry),
+      decodeParams: decodeParamsFrom(settings),
+      signal
+    })
+    return result.text
   }
 
   async stop(): Promise<void> {
@@ -239,6 +334,18 @@ class DictationPipeline extends EventEmitter {
     const settings = settingsStore.get()
     const durationMs = session.buffer.durationMs
 
+    // Recorded before the discard gates: a too-short or silent session still
+    // measured how long the stream took to open.
+    recordCaptureLatency({
+      at: new Date(session.timing.armedAt).toISOString(),
+      sessionId: session.id,
+      trigger: session.trigger,
+      streamReadyMs: session.timing.streamReadyMs,
+      firstChunkMs: session.timing.firstChunkMs,
+      firstAudibleMs: session.timing.firstAudibleMs,
+      durationMs
+    })
+
     if (durationMs < settings.audio.minDurationMs) {
       log.info(`session ${session.id} too short (${durationMs}ms), discarded`)
       this.session = null
@@ -255,23 +362,44 @@ class DictationPipeline extends EventEmitter {
 
     let wavPath: string | null = null
     try {
-      wavPath = await session.buffer.flushToWav()
+      // Finalize first: the tail is usually short, and a preview decode that
+      // already covers the whole window is reused as-is — instant paste.
+      const drainStarted = Date.now()
+      const streamed = session.live ? await session.live.finalize() : null
 
-      // Block here if the model is still loading; the audio is already safe.
+      const wav = session.buffer.toWav()
+      if (settings.privacy.storeAudio) {
+        wavPath = join(paths.audio, `${session.id}.wav`)
+        await writeFile(wavPath, wav)
+      }
+
       if (this.warming) await this.warming
       const modelId = settings.activeModelId as string
       await this.engine.warm(modelId, modelManager.pathFor(modelId), settings)
 
-      const result = await this.engine.transcribe({
-        wavPath,
-        language: settings.language,
-        translate: settings.translateToEnglish,
-        initialPrompt: buildInitialPrompt(settings),
-        decodeParams: decodeParamsFrom(settings),
-        signal: session.abort.signal
-      })
+      let rawText: string
+      let transcribeMs: number
+      let resultModelId: string
 
-      const processed = processTranscript(result.text, settings)
+      if (streamed && streamed.text) {
+        rawText = streamed.text
+        transcribeMs = Date.now() - drainStarted
+        resultModelId = this.engine.loadedModelId() ?? modelId
+      } else {
+        const result = await this.engine.transcribe({
+          wav,
+          language: settings.language,
+          translate: settings.translateToEnglish,
+          initialPrompt: buildInitialPrompt(settings),
+          decodeParams: decodeParamsFrom(settings),
+          signal: session.abort.signal
+        })
+        rawText = result.text
+        transcribeMs = result.elapsedMs
+        resultModelId = result.modelId
+      }
+
+      const processed = processTranscript(rawText, settings)
       if (!processed.text) {
         this.session = null
         this.setState('idle')
@@ -286,6 +414,7 @@ class DictationPipeline extends EventEmitter {
           method: settings.paste.method,
           restoreClipboardMs: settings.paste.restoreClipboardMs,
           excludeFromClipboardHistory: settings.paste.excludeFromClipboardHistory,
+          overrides: settings.paste.overrides,
           target: session.context.target
         })
         // A guarded fallback (elevated app, lost focus, stuck modifier...) is
@@ -296,22 +425,17 @@ class DictationPipeline extends EventEmitter {
       const recordId = insertTranscription({
         createdAt: session.buffer.startedAt,
         durationMs,
-        transcribeMs: result.elapsedMs,
+        transcribeMs,
         text: processed.text,
         rawText: processed.raw,
-        modelId: result.modelId,
+        modelId: resultModelId,
         language: settings.language,
         wordCount: processed.wordCount,
         appName: session.context.appName,
         appPath: session.context.appPath,
         windowTitle: session.context.windowTitle,
-        audioPath: settings.privacy.storeAudio ? wavPath : null
+        audioPath: wavPath
       })
-
-      if (!settings.privacy.storeAudio) {
-        await unlink(wavPath).catch(() => undefined)
-        wavPath = null
-      }
 
       this.lastText = processed.text
       this.session = null
@@ -319,7 +443,10 @@ class DictationPipeline extends EventEmitter {
       this.emit('transcribed', { id: recordId })
       log.info(
         `session ${session.id} done: ${processed.wordCount} words, ` +
-          `${durationMs}ms audio, ${result.elapsedMs}ms inference`
+          `${durationMs}ms audio, ${transcribeMs}ms stop→text` +
+          (streamed && streamed.text
+            ? ` (${streamed.spans} spans${streamed.reusedPreview ? ', tail reused' : ''})`
+            : '')
       )
     } catch (err) {
       if (session.abort.signal.aborted) {

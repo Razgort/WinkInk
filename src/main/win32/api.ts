@@ -277,9 +277,7 @@ const SetClipboardData = user32.func(
 const RegisterClipboardFormatW = user32.func(
   'uint32_t __stdcall RegisterClipboardFormatW(str16 lpszFormat)'
 )
-const GetClipboardSequenceNumberFn = user32.func(
-  'uint32_t __stdcall GetClipboardSequenceNumber()'
-)
+const GetClipboardSequenceNumberFn = user32.func('uint32_t __stdcall GetClipboardSequenceNumber()')
 
 const GlobalAlloc = kernel32.func('void *__stdcall GlobalAlloc(uint32_t uFlags, size_t dwBytes)')
 const GlobalLock = kernel32.func('void *__stdcall GlobalLock(void *hMem)')

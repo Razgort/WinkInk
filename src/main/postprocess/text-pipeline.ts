@@ -98,15 +98,18 @@ export function processTranscript(raw: string, settings: Settings): ProcessedTex
  * conditions on this text, which biases it towards spelling names and jargon
  * the way the user wrote them -- the same trick VoiceInk's WhisperPrompt uses.
  */
-export function buildInitialPrompt(settings: Settings): string {
+export function buildInitialPrompt(settings: Settings, previousTail = ''): string {
   const custom = settings.whisper.initialPrompt.trim()
   const dictionary = settings.postProcess.dictionary.map((w) => w.trim()).filter(Boolean)
+  const carry = previousTail.trim()
 
   // Whisper keeps only the LAST ~224 tokens of the prompt and silently drops
-  // the head, so order matters: the custom prompt goes first and the personal
-  // dictionary last -- when something has to be cut, the dictionary survives.
+  // the head, so order matters: the custom prompt goes first, the previous
+  // segment tail next, and the personal dictionary last -- when something
+  // has to be cut, the dictionary survives.
   const parts: string[] = []
   if (custom) parts.push(custom)
+  if (carry) parts.push(carry)
   if (dictionary.length > 0) parts.push(dictionary.join(', '))
   let prompt = parts.join('. ')
 
@@ -117,4 +120,13 @@ export function buildInitialPrompt(settings: Settings): string {
     prompt = prompt.slice(-budget).replace(/^\S*\s+/, '')
   }
   return prompt
+}
+
+/** Last ~240 characters of the previous segment, for cross-segment conditioning. */
+export function previousSegmentTail(partials: string[]): string {
+  const last = partials[partials.length - 1]
+  if (!last) return ''
+  const budget = 240
+  if (last.length <= budget) return last
+  return last.slice(-budget).replace(/^\S*\s+/, '')
 }

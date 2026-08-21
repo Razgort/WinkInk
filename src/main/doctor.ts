@@ -1,5 +1,7 @@
 import { app } from 'electron'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { paths } from './paths'
 import { scoped } from './logger'
 import { settingsStore } from './settings/store'
@@ -7,8 +9,13 @@ import { whisperRuntime } from './engine/sidecar/whisper-runtime'
 import { modelManager } from './engine/sidecar/model-manager'
 import { MODEL_CATALOG, RUNTIME_VERSION } from './engine/sidecar/catalog'
 import { WhisperServerEngine, decodeParamsFrom } from './engine/engines/whisper-server-engine'
+import { LiveTranscriber } from './engine/live-transcriber'
+import { RecordingBuffer } from './audio/recording-buffer'
+import { decodeWav, encodeWav } from './audio/wav'
+import { buildInitialPrompt } from './postprocess/text-pipeline'
 import { getForegroundWindow } from './win32/api'
 import { db } from './db/index'
+import { AUDIO_SAMPLE_RATE } from '@shared/ipc'
 
 const log = scoped('doctor')
 
@@ -155,15 +162,19 @@ export async function runDoctor(): Promise<void> {
     // --- inference --------------------------------------------------------
     const samplePath = argValue('--wav')
     const wavPath = samplePath ?? `${paths.audio}/doctor-silence.wav`
-    if (!samplePath) {
+    let wav: Buffer
+    if (samplePath) {
+      wav = await readFile(wavPath)
+    } else {
+      wav = silentWav(1)
       const { writeFile } = await import('node:fs/promises')
-      await writeFile(wavPath, silentWav(1))
+      await writeFile(wavPath, wav)
     }
-    const audioBytes = (await readFile(wavPath)).length
+    const audioBytes = wav.length
 
     const current = settingsStore.get()
     const result = await engine.transcribe({
-      wavPath,
+      wav,
       language: current.language,
       translate: current.translateToEnglish,
       initialPrompt: '',
@@ -177,6 +188,57 @@ export async function runDoctor(): Promise<void> {
         result.text ? JSON.stringify(result.text.slice(0, 90)) : '(no speech)'
       }`
     )
+
+    const streamSim = process.argv.includes('--stream-sim')
+    if (streamSim) {
+      const longPath = samplePath ?? join(process.cwd(), 'eval', 'corpus', 'audio', '0029.wav')
+      if (!existsSync(longPath)) {
+        record('stream sim', false, `missing ${longPath}`)
+      } else {
+        const samples = decodeWav(await readFile(longPath))
+        const buffer = new RecordingBuffer('doctor-stream')
+        const abort = new AbortController()
+        const live = new LiveTranscriber(
+          buffer,
+          abort.signal,
+          async (slice, carry, signal) => {
+            const seg = await engine.transcribe({
+              wav: encodeWav(slice),
+              language: current.language,
+              translate: false,
+              initialPrompt: buildInitialPrompt(current, carry),
+              decodeParams: decodeParamsFrom(current),
+              signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)])
+            })
+            return seg.text
+          },
+          () => undefined,
+          current.streaming
+        )
+        const chunk = 1024
+        for (let i = 0; i < samples.length; i += chunk) {
+          const piece = new Float32Array(samples.subarray(i, Math.min(i + chunk, samples.length)))
+          buffer.append(piece)
+          live.push(piece)
+        }
+        // Replay pushes faster than realtime; drain the due decodes the way
+        // recording time would have, then measure the release path alone.
+        await live.idle()
+        const spansBeforeStop = live.spanCount
+        const audioMs = Math.round((samples.length / AUDIO_SAMPLE_RATE) * 1000)
+        const stopStarted = Date.now()
+        const final = await live.finalize()
+        const stopToTextMs = Date.now() - stopStarted
+        const ok = final !== null && final.text.length > 0 && stopToTextMs <= 4_000
+        record(
+          'stream sim',
+          ok,
+          `${spansBeforeStop} spans before stop${final?.reusedPreview ? ', tail reused' : ''}, ` +
+            `stop→text ${stopToTextMs}ms / ${audioMs}ms audio -> ` +
+            `${JSON.stringify((final?.text ?? '').slice(0, 90))}`
+        )
+      }
+    }
   } catch (err) {
     log.error('doctor failed:', err)
     process.stdout.write(`\nFAIL  aborted: ${err instanceof Error ? err.message : String(err)}\n`)

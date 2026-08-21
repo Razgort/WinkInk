@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
-import { basename } from 'node:path'
 import { scoped } from '../../logger'
 import { whisperRuntime } from '../sidecar/whisper-runtime'
 import {
@@ -108,6 +106,9 @@ export class WhisperServerEngine implements TranscriptionEngine {
   private async start(modelId: string, config: ProcessConfig, signature: string): Promise<void> {
     await this.dispose()
 
+    if (whisperRuntime.installing) {
+      throw new TranscriptionError('The speech engine is being updated.')
+    }
     if (!whisperRuntime.isInstalled()) {
       throw new TranscriptionError('The whisper.cpp runtime is not installed yet.')
     }
@@ -203,9 +204,8 @@ export class WhisperServerEngine implements TranscriptionEngine {
       throw new TranscriptionError('The transcription engine is not running.')
     }
 
-    const audio = await readFile(request.wavPath)
     const form = new FormData()
-    form.append('file', new Blob([audio], { type: 'audio/wav' }), basename(request.wavPath))
+    form.append('file', new Blob([new Uint8Array(request.wav)]), 'audio.wav')
     form.append('response_format', 'json')
     form.append('temperature', '0.0')
     form.append('no_timestamps', 'true')
@@ -258,22 +258,30 @@ export class WhisperServerEngine implements TranscriptionEngine {
     this.port = null
     this.signature = null
     this.modelId = null
-    if (!child || child.killed || child.exitCode !== null) return
+    // `killed` is set as soon as kill() is called, not when the process dies,
+    // so it must not be treated as "already gone" — CUDA DLLs stay mapped until
+    // the process actually exits.
+    if (!child || child.exitCode !== null) return
 
     await new Promise<void>((resolve) => {
       let settled = false
-      const finish = () => {
+      const timers: ReturnType<typeof setTimeout>[] = []
+      const finish = (): void => {
         if (settled) return
         settled = true
+        for (const timer of timers) clearTimeout(timer)
         resolve()
       }
+      // Console apps on Windows do not honour SIGTERM, so escalate, but still
+      // wait for the real exit: callers rmdir the runtime tree next.
+      timers.push(
+        setTimeout(() => {
+          if (child.exitCode === null) child.kill('SIGKILL')
+        }, 2_000)
+      )
+      timers.push(setTimeout(finish, 8_000))
       child.once('exit', finish)
       child.kill()
-      // Console apps on Windows do not honour SIGTERM, so escalate.
-      setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGKILL')
-        finish()
-      }, 2_000)
     })
     log.info('whisper-server stopped')
   }

@@ -34,6 +34,17 @@ export class RecordingBuffer {
     return durationMs(this.sampleCount, AUDIO_SAMPLE_RATE)
   }
 
+  slice(startSample: number, endSample: number): Float32Array {
+    const all = this.merge()
+    const start = Math.max(0, Math.min(startSample, all.length))
+    const end = Math.max(start, Math.min(endSample, all.length))
+    return new Float32Array(all.subarray(start, end))
+  }
+
+  toWav(): Buffer {
+    return encodeWav(this.merge())
+  }
+
   /** True when the capture never rose above the noise floor. */
   isSilent(threshold = 0.005): boolean {
     return peakAmplitude(this.merge()) < threshold

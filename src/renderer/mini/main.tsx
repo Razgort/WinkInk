@@ -43,7 +43,8 @@ function MiniRecorder(): ReactElement {
     sessionId: null,
     startedAt: null,
     message: null,
-    lastText: null
+    lastText: null,
+    liveText: null
   })
   const [levels, setLevels] = useState<number[]>(() => new Array(LEVEL_HISTORY).fill(0))
   const [elapsed, setElapsed] = useState('0:00')
@@ -114,7 +115,13 @@ function MiniRecorder(): ReactElement {
 
         <div className="mt-2 flex h-[34px] items-center gap-[2px]">
           {recording ? (
-            bars
+            status.liveText ? (
+              <span className="truncate text-xs text-ink-100">
+                {status.liveText.length > 90 ? `…${status.liveText.slice(-89)}` : status.liveText}
+              </span>
+            ) : (
+              bars
+            )
           ) : busy ? (
             <div className="h-[3px] w-full overflow-hidden rounded-full bg-ink-700">
               <div className="h-full w-1/3 animate-[slide_1.1s_ease-in-out_infinite] rounded-full bg-accent-400" />

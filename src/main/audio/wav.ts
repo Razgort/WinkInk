@@ -41,6 +41,46 @@ export function encodeWav(
   return buffer
 }
 
+/**
+ * Inverse of encodeWav. Rejects anything that is not 16 kHz mono s16le, because
+ * whisper.cpp and the capture graph share that one contract.
+ */
+export function decodeWav(buf: Buffer, sampleRate = AUDIO_SAMPLE_RATE): Float32Array {
+  if (buf.length < 44) throw new Error('WAV too short')
+  let offset = 12
+  let rate = 0
+  let channels = 0
+  let bits = 0
+  let dataOffset = -1
+  let dataBytes = 0
+  while (offset + 8 <= buf.length) {
+    const chunk = buf.toString('ascii', offset, offset + 4)
+    const size = buf.readUInt32LE(offset + 4)
+    if (chunk === 'fmt ') {
+      channels = buf.readUInt16LE(offset + 10)
+      rate = buf.readUInt32LE(offset + 12)
+      bits = buf.readUInt16LE(offset + 22)
+    } else if (chunk === 'data') {
+      dataOffset = offset + 8
+      dataBytes = size
+      break
+    }
+    offset += 8 + size + (size % 2)
+  }
+  if (dataOffset < 0) throw new Error('WAV has no data chunk')
+  if (rate !== sampleRate || channels !== 1 || bits !== 16) {
+    throw new Error(
+      `WAV must be ${sampleRate} Hz mono s16le, got ${rate} Hz ${channels} ch ${bits} bit`
+    )
+  }
+  const count = Math.floor(dataBytes / 2)
+  const samples = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    samples[i] = buf.readInt16LE(dataOffset + i * 2) / 32768
+  }
+  return samples
+}
+
 /** Duration in milliseconds of a Float32 mono buffer at the given rate. */
 export function durationMs(sampleCount: number, sampleRate = AUDIO_SAMPLE_RATE): number {
   return Math.round((sampleCount / sampleRate) * 1000)
