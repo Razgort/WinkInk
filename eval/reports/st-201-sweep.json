@@ -1,0 +1,78 @@
+{
+  "story": "ST-201",
+  "date": "2026-08-21",
+  "baseline": {
+    "label": "st-101-real",
+    "file": "2026-08-21-10-37-37-st-101-real.json",
+    "profile": {
+      "beamSize": 2,
+      "entropyThold": 2.4,
+      "logprobThold": -1.0,
+      "vad": true,
+      "temperatureInc": 0.2
+    },
+    "real_wer": 0.25,
+    "wer": 0.13391739674593242,
+    "rtf_p95": 0.47571162753869906,
+    "halluc_clips": 0
+  },
+  "method": "one axis at a time against the ST-101 real+tts corpus (61 clips). Primary gate is bySource.real.wer plus halluc_clips==0 and aggregate rtf_p95 not worse than baseline.",
+  "axes": [
+    {
+      "axis": "beam_size",
+      "winner": 2,
+      "runs": [
+        { "value": 1, "label": "st-201-beam-1", "real_wer": 0.228, "rtf_p95": 0.98, "halluc_clips": 0 },
+        { "value": 2, "label": "st-101-real", "real_wer": 0.25, "rtf_p95": 0.476, "halluc_clips": 0 },
+        { "value": 5, "label": "st-201-beam-5", "real_wer": 0.243, "rtf_p95": 0.668, "halluc_clips": 0 }
+      ],
+      "rationale": "beam 1 cut real WER 25.0 to 22.8 but rtf p95 doubled (0.48 to 0.98). beam 5 rtf 0.67. Keep 2."
+    },
+    {
+      "axis": "entropy_thold",
+      "winner": 2.4,
+      "runs": [
+        { "value": 2.4, "label": "st-101-real", "real_wer": 0.25, "rtf_p95": 0.476, "halluc_clips": 0 },
+        { "value": 2.8, "label": "st-201-entropy-2.8", "real_wer": 0.25, "rtf_p95": 0.414, "halluc_clips": 0 }
+      ],
+      "rationale": "2.8 matched real WER with slightly better rtf. Keep whisper.cpp's 2.4; quality is identical."
+    },
+    {
+      "axis": "logprob_thold",
+      "winner": -1.0,
+      "runs": [
+        { "value": -1.0, "label": "st-101-real", "real_wer": 0.25, "rtf_p95": 0.476, "halluc_clips": 0 },
+        { "value": -0.5, "label": "st-201-logprob-0.5", "real_wer": 0.25, "rtf_p95": 0.477, "halluc_clips": 0 }
+      ],
+      "rationale": "-0.5 left real WER unchanged and slightly raised overall WER. Keep -1.0."
+    },
+    {
+      "axis": "vad",
+      "winner": true,
+      "runs": [
+        { "value": true, "label": "st-101-real", "real_wer": 0.25, "rtf_p95": 0.476, "halluc_clips": 0 },
+        { "value": false, "label": "st-201-novad", "real_wer": 0.268, "rtf_p95": 0.49, "halluc_clips": 8 }
+      ],
+      "rationale": "VAD off hallucinated 8 silence/noise clips. Fails halluc_clips==0. Keep VAD on."
+    },
+    {
+      "axis": "temperature_inc",
+      "winner": 0.2,
+      "runs": [
+        { "value": 0.2, "label": "st-101-real", "real_wer": 0.25, "rtf_p95": 0.476, "halluc_clips": 0 },
+        { "value": 0, "label": "st-201-tempinc-0", "real_wer": 0.239, "rtf_p95": 0.74, "halluc_clips": 0 }
+      ],
+      "rationale": "0 cut real WER 25.0 to 23.9 but rtf p95 rose 0.48 to 0.74. Keep 0.2."
+    }
+  ],
+  "winner": {
+    "beamSize": 2,
+    "entropyThold": 2.4,
+    "logprobThold": -1.0,
+    "vad": true,
+    "temperatureInc": 0.2,
+    "halluc_clips": 0,
+    "real_wer_not_worse": true,
+    "rtf_p95_not_worse": true
+  }
+}
