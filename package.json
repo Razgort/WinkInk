@@ -19,7 +19,10 @@
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"*.{json,yml,md}\"",
     "package": "npm run build && electron-builder --win --publish never",
-    "doctor": "electron-vite build && electron . --doctor"
+    "doctor": "electron-vite build && electron . --doctor",
+    "corpus": "node scripts/corpus-gen.mjs",
+    "eval": "node scripts/eval.mjs run",
+    "eval:diff": "node scripts/eval.mjs diff"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",
