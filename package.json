@@ -21,8 +21,11 @@
     "package": "npm run build && electron-builder --win --publish never",
     "doctor": "electron-vite build && electron . --doctor",
     "corpus": "node scripts/corpus-gen.mjs",
+    "corpus:prep": "node scripts/corpus-prep.mjs",
+    "corpus:record": "node scripts/corpus-record.mjs",
     "eval": "node scripts/eval.mjs run",
-    "eval:diff": "node scripts/eval.mjs diff"
+    "eval:diff": "node scripts/eval.mjs diff",
+    "latency:report": "node scripts/latency-report.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

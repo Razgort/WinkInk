@@ -6,6 +6,11 @@ import { AUDIO_SAMPLE_RATE } from '@shared/ipc'
  * The AudioContext is created at 16 kHz so Chromium's own resampler does the
  * rate conversion whisper.cpp requires, rather than us writing one. Samples
  * leave here as Float32 batches; the main process turns them into a WAV.
+ *
+ * The context (and its compiled worklet module) is created once and kept warm
+ * across sessions — suspended between them, resumed on start. Only the
+ * MediaStream is per-session: stopping its tracks is what turns the Windows
+ * mic indicator off, so the privacy-visible part still closes every time.
  */
 
 // 1024 samples at 16 kHz is ~64 ms: ~16 IPC messages per second, which is
@@ -57,10 +62,11 @@ function rootMeanSquare(samples: Float32Array): number {
 
 export class MicrophoneCapture {
   private context: AudioContext | null = null
+  private workletReady = false
   private stream: MediaStream | null = null
   private source: MediaStreamAudioSourceNode | null = null
   private node: AudioNode | null = null
-  private workletUrl: string | null = null
+  private sink: GainNode | null = null
   private handlers: CaptureHandlers
 
   constructor(handlers: CaptureHandlers) {
@@ -68,43 +74,87 @@ export class MicrophoneCapture {
   }
 
   get active(): boolean {
-    return this.context !== null
+    return this.stream !== null
   }
 
   async start(deviceId: string | null): Promise<void> {
     await this.stop()
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        channelCount: 1,
-        // Chromium's own processing helps far more than it hurts for speech.
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      },
-      video: false
-    })
+    // Open the mic and wake the context concurrently: getUserMedia dominates
+    // key-down -> first-frame latency, so the context resume (and, on the very
+    // first session, the worklet compile) rides along for free.
+    const [contextResult, streamResult] = await Promise.allSettled([
+      this.ensureContext(),
+      navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          channelCount: 1,
+          // Chromium's own processing helps far more than it hurts for speech.
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        },
+        video: false
+      })
+    ])
 
-    const context = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE })
-    this.context = context
-    if (context.state === 'suspended') await context.resume()
+    if (streamResult.status === 'fulfilled') this.stream = streamResult.value
+    if (contextResult.status === 'rejected') {
+      // Never leave live tracks behind: they keep the mic indicator on.
+      await this.stop()
+      throw contextResult.reason instanceof Error
+        ? contextResult.reason
+        : new Error(String(contextResult.reason))
+    }
+    if (streamResult.status === 'rejected') {
+      throw streamResult.reason instanceof Error
+        ? streamResult.reason
+        : new Error(String(streamResult.reason))
+    }
 
-    this.source = context.createMediaStreamSource(this.stream)
+    const context = contextResult.value
+    this.source = context.createMediaStreamSource(streamResult.value)
 
-    try {
-      await this.startWorklet(context)
-    } catch (err) {
-      console.warn('AudioWorklet unavailable, falling back to ScriptProcessor', err)
+    if (this.workletReady) {
+      try {
+        this.startWorklet(context)
+      } catch (err) {
+        console.warn('AudioWorklet node failed, falling back to ScriptProcessor', err)
+        this.startScriptProcessor(context)
+      }
+    } else {
       this.startScriptProcessor(context)
     }
   }
 
-  private async startWorklet(context: AudioContext): Promise<void> {
-    const blob = new Blob([WORKLET_SOURCE], { type: 'application/javascript' })
-    this.workletUrl = URL.createObjectURL(blob)
-    await context.audioWorklet.addModule(this.workletUrl)
+  /** Reuses the warm context when there is one; builds and primes it otherwise. */
+  private async ensureContext(): Promise<AudioContext> {
+    if (this.context && this.context.state !== 'closed') {
+      if (this.context.state === 'suspended') await this.context.resume()
+      return this.context
+    }
 
+    const context = new AudioContext({ sampleRate: AUDIO_SAMPLE_RATE })
+    this.context = context
+    this.workletReady = false
+    if (context.state === 'suspended') await context.resume()
+
+    try {
+      const blob = new Blob([WORKLET_SOURCE], { type: 'application/javascript' })
+      const url = URL.createObjectURL(blob)
+      try {
+        await context.audioWorklet.addModule(url)
+        this.workletReady = true
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } catch (err) {
+      console.warn('AudioWorklet unavailable, will fall back to ScriptProcessor', err)
+    }
+    return context
+  }
+
+  private startWorklet(context: AudioContext): void {
     const worklet = new AudioWorkletNode(context, 'winkink-capture', {
       numberOfInputs: 1,
       numberOfOutputs: 0,
@@ -127,12 +177,14 @@ export class MicrophoneCapture {
     }
     this.source?.connect(processor)
     // A ScriptProcessorNode only runs when connected to a destination; a zero
-    // gain node keeps it alive without playing the microphone back.
+    // gain node keeps it alive without playing the microphone back. Tracked in
+    // `sink` so it does not pile up on the persistent context.
     const silence = context.createGain()
     silence.gain.value = 0
     processor.connect(silence)
     silence.connect(context.destination)
     this.node = processor
+    this.sink = silence
   }
 
   private handleBatch(samples: Float32Array): void {
@@ -146,18 +198,19 @@ export class MicrophoneCapture {
         this.node.disconnect()
         if (this.node instanceof AudioWorkletNode) this.node.port.onmessage = null
       }
+      this.sink?.disconnect()
       this.source?.disconnect()
       for (const track of this.stream?.getTracks() ?? []) track.stop()
-      if (this.context && this.context.state !== 'closed') await this.context.close()
+      // Suspend rather than close: a warm context skips the device re-open and
+      // the worklet re-compile on the next press (start() resumes it).
+      if (this.context && this.context.state === 'running') await this.context.suspend()
     } catch (err) {
       console.warn('error while tearing down the capture graph', err)
     } finally {
-      if (this.workletUrl) URL.revokeObjectURL(this.workletUrl)
-      this.workletUrl = null
       this.node = null
+      this.sink = null
       this.source = null
       this.stream = null
-      this.context = null
     }
   }
 }

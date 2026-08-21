@@ -43,6 +43,16 @@ class Paths {
     return this.dir('logs')
   }
 
+  /** Instrumentation counters that accumulate during normal use. */
+  get metrics(): string {
+    return this.dir('metrics')
+  }
+
+  /** One JSON line per dictation session; read back by scripts/latency-report.mjs. */
+  get captureLatencyFile(): string {
+    return join(this.metrics, 'capture-latency.jsonl')
+  }
+
   get settingsFile(): string {
     return join(this.userData, 'settings.json')
   }

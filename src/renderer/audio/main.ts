@@ -17,7 +17,7 @@ const capture = new MicrophoneCapture({
   },
   onLevel: (rms) => {
     if (!sessionId) return
-    api.audio.sendLevel(rms)
+    api.audio.sendLevel(sessionId, rms)
   },
   onError: (message) => {
     if (!sessionId) return
@@ -29,6 +29,8 @@ api.audio.onStart(async ({ sessionId: id, deviceId }) => {
   sessionId = id
   try {
     await capture.start(deviceId)
+    // Stream-ready probe: the graph is wired and about to produce batches.
+    api.audio.reportReady(id)
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('failed to start capture', err)

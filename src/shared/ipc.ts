@@ -37,6 +37,7 @@ export const IPC = {
   // renderer -> main (send, fire and forget)
   audioChunk: 'audio:chunk',
   audioLevel: 'audio:level',
+  audioReady: 'audio:ready',
   audioEnded: 'audio:ended',
   audioError: 'audio:error',
 

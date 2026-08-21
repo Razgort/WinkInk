@@ -54,8 +54,12 @@ const api = {
     sendChunk: (sessionId: string, chunk: ArrayBuffer): void => {
       ipcRenderer.send(IPC.audioChunk, sessionId, chunk)
     },
-    sendLevel: (level: number): void => {
-      ipcRenderer.send(IPC.audioLevel, level)
+    sendLevel: (sessionId: string, level: number): void => {
+      ipcRenderer.send(IPC.audioLevel, sessionId, level)
+    },
+    /** The capture graph is wired and producing; feeds the latency probes. */
+    reportReady: (sessionId: string): void => {
+      ipcRenderer.send(IPC.audioReady, sessionId)
     },
     reportEnded: (sessionId: string): void => {
       ipcRenderer.send(IPC.audioEnded, sessionId)

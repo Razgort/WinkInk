@@ -68,7 +68,8 @@ export function registerIpc(): void {
     const needsRestart =
       before.activeModelId !== after.activeModelId ||
       before.whisper.threads !== after.whisper.threads ||
-      before.whisper.useGpu !== after.whisper.useGpu
+      before.whisper.useGpu !== after.whisper.useGpu ||
+      before.whisper.noContext !== after.whisper.noContext
     if (needsRestart) {
       log.info('engine-level settings changed, reloading the model')
       await pipeline.invalidateEngine()
@@ -89,9 +90,15 @@ export function registerIpc(): void {
     pipeline.pushChunk(sessionId, new Float32Array(chunk))
   })
 
-  ipcMain.on(IPC.audioLevel, (_event, level: number) => {
-    // Forward to the mini recorder for the waveform.
+  ipcMain.on(IPC.audioLevel, (_event, sessionId: string, level: number) => {
+    // The level doubles as the first-audible-frame probe before it feeds the
+    // mini recorder's waveform.
+    pipeline.noteLevel(sessionId, level)
     windows.miniWindow()?.webContents.send(IPC.evtLevel, level)
+  })
+
+  ipcMain.on(IPC.audioReady, (_event, sessionId: string) => {
+    pipeline.markStreamReady(sessionId)
   })
 
   ipcMain.on(IPC.audioEnded, (_event, sessionId: string) => {
@@ -164,20 +171,22 @@ export function registerIpc(): void {
     const controller = new AbortController()
     activeDownloads.set(id, controller)
     try {
-      await pipeline.invalidateEngine()
-      await whisperRuntime.install(
-        variant,
-        (progress) =>
-          emitProgress({
-            kind: 'runtime',
-            id: progress.phase,
-            received: progress.received,
-            total: progress.total,
-            done: progress.phase === 'done',
-            error: null
-          }),
-        controller.signal
-      )
+      await whisperRuntime.withInstallLock(async () => {
+        await pipeline.invalidateEngine()
+        await whisperRuntime.install(
+          variant,
+          (progress) =>
+            emitProgress({
+              kind: 'runtime',
+              id: progress.phase,
+              received: progress.received,
+              total: progress.total,
+              done: progress.phase === 'done',
+              error: null
+            }),
+          controller.signal
+        )
+      })
       emitProgress({ kind: 'runtime', id: 'done', received: 1, total: 1, done: true, error: null })
       void pipeline.prewarm()
     } catch (err) {
