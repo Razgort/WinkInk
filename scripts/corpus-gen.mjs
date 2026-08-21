@@ -7,7 +7,7 @@
 //
 // Usage: node scripts/corpus-gen.mjs
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -234,11 +234,22 @@ const longRecords = LONG_CLIPS.map((spec) => {
     lang: 'fr',
     ref: refs.join(' '),
     entities: [],
-    tags: spec.tags,
+    tags: [...spec.tags, 'tts'],
     seconds: Math.round(total / SAMPLE_RATE)
   }
 })
 
+function existingRealRecords() {
+  const path = join(CORPUS, 'manifest.jsonl')
+  if (!existsSync(path)) return []
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((c) => Array.isArray(c.tags) && c.tags.includes('real'))
+}
+
+const realRecords = existingRealRecords()
 const manifest = [
   ...CLIPS.map((c) => ({
     id: c.id,
@@ -247,16 +258,17 @@ const manifest = [
     lang: c.lang,
     ref: c.ref,
     entities: c.entities,
-    tags: c.tags
+    tags: [...c.tags, 'tts']
   })),
-  ...longRecords
+  ...longRecords,
+  ...realRecords
 ]
   .map((c) => JSON.stringify(c))
   .join('\n')
 writeFileSync(join(CORPUS, 'manifest.jsonl'), manifest + '\n', 'utf8')
 
 console.log(
-  `OK: ${CLIPS.length + LONG_CLIPS.length} clips in ${AUDIO} ` +
-    `(long: ${longRecords.map((r) => `${r.id}=${r.seconds}s`).join(', ')}), manifest written.`
+  `OK: ${CLIPS.length + LONG_CLIPS.length} tts clips in ${AUDIO} ` +
+    `(long: ${longRecords.map((r) => `${r.id}=${r.seconds}s`).join(', ')}), ` +
+    `${realRecords.length} real clip(s) preserved, manifest written.`
 )
-console.log('Note: TTS clips are clean synthetic audio; add real recordings over time.')
