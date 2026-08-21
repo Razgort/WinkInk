@@ -10,15 +10,47 @@ solo-dev effort.
 v1.9.2 sidecar + VAD; CUDA runtime verified on the Blackwell GPU (PTX JIT);
 sha256-verified downloads; `large-v3-turbo-q8_0` catalog entry, downloaded and
 active; language pinned `fr` by default; decoder fallback ladder
-(entropy/logprob/temperature_inc) + `--no-context`; prompt budget with
+(entropy/logprob/temperature_inc) + `--max-context 0`; prompt budget with
 dictionary-last ordering + `carry_initial_prompt`; delivery hardening (focus
 verification, UIPI detection, modifier-release gate, clipboard
 sequence-number restore, Win+V exclusion formats); eval harness v0 + synthetic
 corpus (29 clips incl. long-dictation bucket); baseline reports.
 
+**Jumped ahead (2026-08-21 afternoon, uncommitted):** Phase S code is in the
+working tree (in-memory WAV, RMS segmenter, FIFO, previous-segment tail, mini
+live text, `doctor --stream-sim`). AC incomplete: no segmented-vs-single-shot
+WER, abort drain not re-proven on the live pipeline. Keep the code. Do not
+treat Épic 6 as closed.
+
+**ST-101 done on disk (2026-08-21, uncommitted):** 32 real clips imported,
+reports split tts/real.
+
+**ST-601 done on disk (2026-08-21, uncommitted):** reports now carry per-clip
+`latency_ms` and a `latency_by_duration` summary (buckets ~5/~30/~60 s, p50 +
+max); wispr-parity latency table filled from the 09:41 (tiny/CPU) and 09:42
+(turbo-q8_0/GPU) reports.
+
+**ST-201 done on disk (2026-08-21, uncommitted):** one-axis sweep kept the
+current decoder profile (beam 2, entropy 2.4, logprob -1.0, VAD on,
+temperatureInc 0.2).
+
+**ST-203 done on disk (2026-08-21, uncommitted):** Settings UI for entropy,
+logprob, temperatureInc, noContext, clipboard-history exclusion.
+
+**ST-301 in tree (2026-08-21, uncommitted):** per-app paste chords default
+Ctrl+Shift+V for Windows Terminal / conhost. Live Terminal AC closed on
+2026-08-21 via `--paste-probe` (see delivery-gate.md, row A2).
+
+**ST-302 partially in tree (2026-08-21, uncommitted):** protocol + results
+table in [delivery-gate.md](delivery-gate.md); dev-only `--paste-probe` flag
+drives the production delivery path headless. Windows Terminal chord
+live-verified (Ctrl+Shift+V via production path, capture-file proof). The 20
+human PTT sessions, 3 focus-move sessions, and the elevated attempt are still
+to run — the gate is not green yet.
+
 ## Épic 1 — Measurement (extends Phase 1)
 
-### ST-101 · Real-voice corpus
+### ST-101 · Real-voice corpus — DONE on disk
 Replace the reliance on TTS clips with real recordings of the actual user.
 - **Scope:** record ~30 clips (own mic, own voice) following the bucket table
   in the roadmap; run `scripts/corpus-prep` normalization (to write: ffmpeg
@@ -45,7 +77,7 @@ The harness currently re-implements request params; drift is a real risk.
 
 ## Épic 2 — Decoder precision (Phase 2 completion)
 
-### ST-201 · Parameter sweep and committed profile (P2.6)
+### ST-201 · Parameter sweep and committed profile (P2.6) — DONE on disk
 - **Scope:** sweep beam_size {1,2,5} × entropy {2.4,2.8} × logprob {−1.0,−0.5}
   × VAD on/off × temperature_inc {0,0.2} using `--param`; one axis at a time.
 - **AC:** winning profile committed to settings-defaults with a one-line
@@ -61,7 +93,7 @@ The harness currently re-implements request params; drift is a real risk.
   changed with numbers.
 - **Deps:** ST-101. **Effort:** 1 d (2 d if Parakeet engine included).
 
-### ST-203 · Settings UI for the new knobs
+### ST-203 · Settings UI for the new knobs — DONE on disk
 `entropyThold`, `logprobThold`, `temperatureInc`, `noContext`,
 `excludeFromClipboardHistory` exist in settings but have no UI.
 - **Scope:** extend SettingsView (advanced section); wire `invalidateEngine()`
@@ -134,13 +166,14 @@ The harness currently re-implements request params; drift is a real risk.
   explicit opt-in.
 - **Deps:** none. **Effort:** 0.25 d.
 
-## Épic 6 — Streaming latency (wispr-parity Phase S) — DEPRIORITIZED
+## Épic 6 — Streaming latency (wispr-parity Phase S) — JUMPED, NOT CLOSED
 
-> **Measured 2026-08-21:** with the CUDA runtime and `large-v3-turbo-q8_0`, a
-> 68 s clip transcribes in ~1.5 s single-shot (RTF ≈ 0.02) on this machine.
-> Wispr-parity's Phase S latency target is already met without streaming.
-> This épic only matters for CPU-only machines or much larger models — keep
-> ST-601/602 (cheap, useful anyway), defer ST-603/604 until a measured need.
+> **Measured 2026-08-21 morning:** with CUDA + `large-v3-turbo-q8_0`, a ~58 s
+> clip transcribes in ~1.5 s single-shot. That is why this épic was
+> deprioritized: the latency *target* was already met without streaming.
+> Afternoon work still implemented S.2–S.5 in code because live partials were
+> requested. The decoder profile (ST-201) is not frozen. Re-measure if the
+> profile changes.
 
 ### ST-601 · Latency baseline on the long bucket (S.1)
 - **Scope:** stop→text wall clock as f(duration) from existing reports

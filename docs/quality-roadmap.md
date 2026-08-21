@@ -3,17 +3,19 @@
 Sequenced plan to reach a *measured* transcription pipeline. The ordering is
 deliberate: nothing after Phase 1 should be tuned by feel.
 
-**Status update (2026-08-21 pm).** The app now exists (63 files, built in a
-parallel session): full dictation loop, whisper-server v1.9.2 sidecar with VAD,
-model manager, tray, mini recorder, history, doctor. That covers most of
-Phase 0's *runtime* work and Phase 3's *happy path*. Still open, in order:
-Phase 1 (eval harness — nothing measures quality yet), Phase 2 (launch/request
-profile sweep; today: tiny model, `language: 'auto'`, no entropy/logprob
-thresholds), Phase 3's delivery hardening (P3.5–P3.10: no focus verification —
-failure path pastes anyway, no modifier-release gate, timer-based clipboard
-restore, no Win+V exclusion, no UIPI detection), sha256 verification of
-downloads (currently size-only), and Phase 4/5 untouched. Three of the five
-open questions are now answered — see the bottom section.
+**Status (2026-08-21 evening, aligned with stories.md).** The dictation loop
+ships: whisper-server v1.9.2 sidecar with VAD, CUDA runtime verified on the
+Blackwell GPU (PTX JIT), sha256-verified downloads, `large-v3-turbo-q8_0`
+active, language pinned `fr`, decoder fallback ladder plus `--max-context 0`,
+prompt budget, and delivery hardening (focus verification, UIPI detection,
+modifier-release gate, clipboard sequence-number restore, Win+V exclusion).
+Eval harness v0 exists with a 29-clip TTS set plus 32 real-voice clips and
+split reports. ST-101 and ST-201 are done on disk (decoder profile unchanged
+after the one-axis sweep). ST-203 settings knobs and ST-301 per-app paste
+chords are in the tree. Still open, in the order stories.md gives: ST-302
+delivery gate run (needs a live Terminal paste check for ST-301 AC), then
+Phase 4/5. Phase S code is in the working tree and is not closed. Three of
+the five open questions are answered — see the bottom section.
 
 **Original state (2026-08-21 am), for context.** Scaffold only; the entry
 points named in `electron.vite.config.ts` did not exist and `npm run dev` did
@@ -353,6 +355,60 @@ distinct causes and only one of them justifies a privacy tradeoff.
 
 **Exit gate.** p50/p95 open latency documented before and after. Truncation rate
 on the dedicated bucket documented. Pre-roll shipped off by default.
+
+### Status (2026-08-21) — P4.1 and P4.2 landed (ST-401)
+
+**What is measured.** Every dictation session appends one JSON line to
+`%APPDATA%/WinkInk/metrics/capture-latency.jsonl` (path owned by
+`paths.captureLatencyFile`) and logs the same deltas via `scoped('capture')`:
+
+- `streamReadyMs` — arming → the renderer's capture graph is wired
+  (getUserMedia resolved, worklet connected). This is Cause A in isolation.
+- `firstChunkMs` — arming → first PCM batch received by the main process.
+- `firstAudibleMs` — arming → first batch whose RMS crossed the audible floor
+  (0.012, same value as the silence tracker's `SPEECH_RMS_MIN`; the RMS is the one the
+  renderer already computes for the level meter, so the probe adds no pass
+  over samples). The gap between `streamReadyMs` and `firstAudibleMs` is
+  Cause B territory: the user was not yet audible when the stream was live.
+
+All deltas are relative to the **arming transition** (the stamp is taken in
+the pipeline, not in the keyboard hook, which must stay allocation-free). For
+push-to-talk sessions arming sits `pushToTalkHoldMs` (default 250 ms) after
+the physical key-down; each line carries a `trigger` field so the two paths
+can be separated.
+
+**How to read the numbers.** `npm run latency:report` prints count/p50/p95
+(plus min/max) for the three deltas, with an optional `--since YYYY-MM-DD`
+filter and an optional explicit path. Numbers accumulate automatically from
+normal use — no dedicated measurement session needed, though the original
+"collect over 20 presses" target still applies before quoting a p95.
+
+**What P4.2 changed.**
+
+- `audioStart` is now emitted at the top of the arming transition, before the
+  session object (and its Win32 `captureContext()` call) is assembled, so the
+  renderer starts acquiring as early as possible after the key-down.
+- The renderer keeps one warm `AudioContext` (and its compiled worklet module)
+  across sessions: suspended between sessions, resumed concurrently with
+  `getUserMedia` on start. Only the `MediaStream` is per-session — its tracks
+  still stop on every release, so the Windows mic indicator behaves exactly as
+  before. Chromium context creation + worklet compile no longer sit on the
+  key-down path after the first session.
+
+**Before/after table.** Instrumentation and the fix landed in the same change,
+so the "before" column cannot come from the JSONL; it needs a one-off run with
+P4.2 reverted (or stands as "not measured"). The "after" column fills itself
+from real use:
+
+| Metric (arming-relative)  | Before (pre-P4.2) | After (P4.2) |
+| ------------------------- | ----------------- | ------------ |
+| stream-ready p50 / p95    | _not measured_    | _run `npm run latency:report`_ |
+| first-audible p50 / p95   | _not measured_    | _run `npm run latency:report`_ |
+
+**Still open (P4.3).** Word-initial truncation rate on the "speech starting
+immediately" corpus bucket requires real recorded voice; run the eval on that
+bucket once the clips exist and record the rate here. ST-402 (pre-roll) stays
+blocked on that number.
 
 ---
 
