@@ -59,6 +59,7 @@ class ModelManager {
       url: descriptor.url,
       destination,
       expectedBytes: descriptor.sizeBytes,
+      sha256: descriptor.sha256,
       onProgress,
       signal
     })

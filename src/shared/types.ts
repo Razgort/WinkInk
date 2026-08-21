@@ -62,6 +62,11 @@ export interface Settings {
     autoPaste: boolean
     /** Delay before the previous clipboard content is put back. */
     restoreClipboardMs: number
+    /**
+     * Mark the transcript so Win+V history, the cloud clipboard and clipboard
+     * managers skip it. Without this every dictation is persisted by the OS.
+     */
+    excludeFromClipboardHistory: boolean
   }
   audio: {
     playSounds: boolean
@@ -83,6 +88,14 @@ export interface Settings {
     beamSize: number
     suppressNonSpeech: boolean
     noSpeechThreshold: number
+    /** Decoder falls back to a higher temperature above this entropy. */
+    entropyThold: number
+    /** Decoder falls back when mean token log-probability drops below this. */
+    logprobThold: number
+    /** Temperature step of the fallback ladder; 0 disables fallback retries. */
+    temperatureInc: number
+    /** Do not condition on prior text across 30 s windows (launch flag). */
+    noContext: boolean
     initialPrompt: string
   }
   ui: {
@@ -141,6 +154,8 @@ export interface ModelDescriptor {
   label: string
   family: ModelFamily
   sizeBytes: number
+  /** Expected sha256 of the file, from the Hugging Face LFS metadata. */
+  sha256: string
   url: string
   multilingual: boolean
   recommended: boolean

@@ -20,10 +20,13 @@ interface ProcessConfig {
   threads: number
   useGpu: boolean
   useVad: boolean
+  noContext: boolean
 }
 
 function configSignature(config: ProcessConfig): string {
-  return [config.modelPath, config.threads, config.useGpu, config.useVad].join('|')
+  return [config.modelPath, config.threads, config.useGpu, config.useVad, config.noContext].join(
+    '|'
+  )
 }
 
 async function findFreePort(): Promise<number> {
@@ -81,7 +84,8 @@ export class WhisperServerEngine implements TranscriptionEngine {
       modelPath,
       threads: settings.whisper.threads,
       useGpu: settings.whisper.useGpu,
-      useVad: whisperRuntime.hasVadModel()
+      useVad: whisperRuntime.hasVadModel(),
+      noContext: settings.whisper.noContext
     }
     const signature = configSignature(config)
 
@@ -124,6 +128,10 @@ export class WhisperServerEngine implements TranscriptionEngine {
     if (config.threads > 0) args.push('--threads', String(config.threads))
     if (!config.useGpu) args.push('--no-gpu')
     if (config.useVad) args.push('--vad', '--vad-model', whisperRuntime.vadModelPath)
+    // Stops a badly decoded 30 s window from contaminating the following
+    // ones. v1.9.2's server has no --no-context flag; --max-context 0 (zero
+    // text-context tokens kept across windows) is the exact equivalent.
+    if (config.noContext) args.push('--max-context', '0')
 
     log.info(`spawning whisper-server on port ${port} for ${modelId}`)
     const child = spawn(whisperRuntime.serverExe, args, {
@@ -206,7 +214,12 @@ export class WhisperServerEngine implements TranscriptionEngine {
     for (const [key, value] of Object.entries(request.decodeParams)) {
       form.append(key, value)
     }
-    if (request.initialPrompt) form.append('prompt', request.initialPrompt)
+    if (request.initialPrompt) {
+      form.append('prompt', request.initialPrompt)
+      // Keep the dictionary in the context across 30 s windows instead of
+      // letting transcribed text evict it.
+      form.append('carry_initial_prompt', 'true')
+    }
 
     const startedAt = Date.now()
     let response: Response
@@ -271,6 +284,12 @@ export function decodeParamsFrom(settings: Settings): Record<string, string> {
   return {
     beam_size: String(Math.max(1, settings.whisper.beamSize)),
     no_speech_thold: String(settings.whisper.noSpeechThreshold),
-    suppress_nst: settings.whisper.suppressNonSpeech ? 'true' : 'false'
+    suppress_nst: settings.whisper.suppressNonSpeech ? 'true' : 'false',
+    // Fallback ladder: when a window decodes with high entropy or low mean
+    // log-probability, whisper retries it at temperature + temperature_inc
+    // instead of emitting the bad hypothesis.
+    entropy_thold: String(settings.whisper.entropyThold),
+    logprob_thold: String(settings.whisper.logprobThold),
+    temperature_inc: String(Math.max(0, settings.whisper.temperatureInc))
   }
 }

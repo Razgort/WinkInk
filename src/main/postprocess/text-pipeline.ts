@@ -99,11 +99,22 @@ export function processTranscript(raw: string, settings: Settings): ProcessedTex
  * the way the user wrote them -- the same trick VoiceInk's WhisperPrompt uses.
  */
 export function buildInitialPrompt(settings: Settings): string {
-  const parts: string[] = []
-  const dictionary = settings.postProcess.dictionary.map((w) => w.trim()).filter(Boolean)
-  if (dictionary.length > 0) parts.push(dictionary.join(', '))
   const custom = settings.whisper.initialPrompt.trim()
+  const dictionary = settings.postProcess.dictionary.map((w) => w.trim()).filter(Boolean)
+
+  // Whisper keeps only the LAST ~224 tokens of the prompt and silently drops
+  // the head, so order matters: the custom prompt goes first and the personal
+  // dictionary last -- when something has to be cut, the dictionary survives.
+  const parts: string[] = []
   if (custom) parts.push(custom)
-  // Whisper only attends to roughly the last 224 tokens of the prompt.
-  return parts.join('. ').slice(0, 900)
+  if (dictionary.length > 0) parts.push(dictionary.join(', '))
+  let prompt = parts.join('. ')
+
+  // ~224 tokens is roughly 800 characters of French. Trim from the front to
+  // mirror whisper's own truncation, then drop any half word left dangling.
+  const budget = 800
+  if (prompt.length > budget) {
+    prompt = prompt.slice(-budget).replace(/^\S*\s+/, '')
+  }
+  return prompt
 }

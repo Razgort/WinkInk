@@ -81,6 +81,7 @@ class WhisperRuntime {
       url: runtimeAssetUrl(variant),
       destination: zipPath,
       expectedBytes: asset.sizeBytes,
+      sha256: asset.sha256,
       signal,
       onProgress: (received, total) => onProgress?.({ phase: 'download', received, total })
     })
@@ -107,6 +108,7 @@ class WhisperRuntime {
       url: VAD_MODEL.url,
       destination: this.vadModelPath,
       expectedBytes: VAD_MODEL.sizeBytes,
+      sha256: VAD_MODEL.sha256,
       signal,
       onProgress: (received, total) => onProgress?.({ phase: 'vad', received, total })
     })
