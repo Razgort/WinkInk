@@ -59,77 +59,62 @@ a lot of latency, and only the harness can price that trade.
 
 ---
 
-## Phase S — Incremental transcription during recording
+## Phase S — Live transcription over a sliding window
 
-**Goal.** Stop→paste latency becomes ~constant: on key release, only the audio
-*since the last finalized segment* remains to transcribe. This is the single
-change that makes WinkInk feel like Wispr on long-form dictation.
+**Goal.** Two properties at once: live text in the mini recorder while the
+user speaks, and a stop→paste latency that stays ~constant with dictation
+length — without the final transcript paying a quality tax for either.
 
-**Approach.** Segment at VAD silence boundaries. During recording, whenever a
-segment is finalized (silence ≥ threshold), send it to the resident
-whisper-server and store the partial text. On stop, transcribe the tail,
-concatenate, then run the normal post-process/delivery path. No UI streaming
-is required (the mini recorder *may* show partials later, but that is
-cosmetic); the win is that the work overlaps with speech.
+**Approach** (implemented in
+[live-transcriber.ts](../src/main/engine/live-transcriber.ts)): the open
+window `[windowStart → now]` is re-decoded in full as speech arrives
+(*preview* decodes — displayed, revisable, never pasted). When the window
+outgrows `streaming.maxWindowMs`, the latest pause of `streaming.minSilenceMs`
+becomes a boundary: the audio before it is decoded once, permanently (*span*
+decode), and the window advances. Cuts land mid-silence so no word is ever
+split, and each request carries the previous span's tail as prompt
+(`carry_initial_prompt`). On release only the open window remains; if the
+freshest preview already covers every audible sample — the common case, since
+people pause before releasing — it *is* the tail and the paste is immediate.
 
-Not LocalAgreement/streaming-decoder territory: segments are only submitted
-once *finalized* by a real silence, so there is no hypothesis revision and no
-agreement policy needed. That keeps the implementation small and the failure
-modes visible.
+Two consequences worth stating plainly:
 
-### Tasks
+- A dictation shorter than `maxWindowMs` is pasted from a genuine single-shot
+  of the whole buffer — zero quality delta versus streaming disabled.
+- The pasted text is never a concatenation of eagerly fired 3 s utterances
+  (the v1 design): every final decode saw a full window of context, so
+  boundary butchery and per-segment capitalization artifacts are gone by
+  construction.
 
-- **S.1 — Instrument the baseline.** Extend the harness with a long-dictation
-  bucket (4–6 clips, 30–60 s, natural pauses). Record stop→text wall clock as
-  a function of clip duration for the current single-shot path. This is the
-  before picture the exit gate compares against.
-- **S.2 — In-memory WAV.** Drop the disk round-trip: `flushToWav()` writes to
-  disk and `transcribe()` reads it back
-  ([whisper-server-engine.ts](../src/main/engine/engines/whisper-server-engine.ts)).
-  Encode the WAV in memory and post the buffer directly. Small (~tens of ms)
-  but free, and Phase S needs the in-memory path anyway for segments.
-- **S.3 — Segmenter in the main process.** On top of `RecordingBuffer`: an
-  RMS/VAD-based boundary detector that finalizes a segment after
-  `streaming.minSilenceMs` of silence, with `streaming.minSegmentMs` and
-  `streaming.maxSegmentMs` bounds and a short overlap pad
-  (`streaming.segmentPadMs`) so word onsets at boundaries are not clipped.
-  Note whisper.cpp's server already runs Silero VAD per request; the segmenter
-  only needs to be good enough to find *pauses*, not speech edges.
-- **S.4 — Segment queue + serialized inference.** whisper-server holds one
-  model context and serializes inference; treat it as a strict FIFO queue.
-  Submit finalized segments during recording; on stop, submit the tail and
-  await the queue drain. If inference falls behind speech (slow model/CPU),
-  the queue absorbs it — the floor is never worse than today's single-shot.
-- **S.5 — Context across segments.** Each segment request carries the
-  dictionary prompt (`carry_initial_prompt: true`, roadmap P5.2) **plus the
-  tail of the previous segment's text** appended to the prompt, so
-  cross-segment conditioning survives the split. Budget it inside the 224-token
-  prompt window (roadmap P5.1 rules apply: important entries last).
-- **S.6 — Price the WER cost.** Run the full corpus through segmented vs
-  single-shot inference at the Phase 2 profile. The expected failure mode is
-  boundary words and lost long-range context; `insertion_burst` and the
-  per-clip diff (P1.4) are the detectors. If segmented WER regresses beyond
-  the gate, tune S.3 bounds before touching anything else.
-- **S.7 — Cancellation and error paths.** Escape mid-recording must abort
-  queued segment requests (the existing `AbortController` per session covers
-  the HTTP side); a failed segment request falls back to single-shot over the
-  whole buffer — the audio is always still in `RecordingBuffer`, so streaming
-  is purely an optimization layer with a lossless fallback.
+This *is* light LocalAgreement territory now — the preview revises itself —
+but no agreement policy gates the final text: only silence-bounded span
+decodes and the tail are pasted, so the failure modes stay visible.
+
+Error paths: any non-abort decode failure flips the session to the lossless
+fallback (single-shot over `RecordingBuffer`, which always holds everything).
+Escape aborts the session signal, which every in-flight request shares.
 
 ### Settings
 
 | Field | Default | Note |
 |---|---|---|
-| `streaming.enabled` | `true` once gated | falls back to single-shot when off or on error |
-| `streaming.minSilenceMs` | ~600, swept | boundary trigger |
-| `streaming.minSegmentMs` / `maxSegmentMs` | ~3 000 / ~25 000, swept | keep segments inside one 30 s window |
-| `streaming.segmentPadMs` | ~150, swept | onset protection |
+| `streaming.enabled` | `true` | falls back to single-shot when off or on error |
+| `streaming.minSilenceMs` | 600 | a pause must last this long to become a boundary |
+| `streaming.minSpanMs` | 4 000 | never finalize a span shorter than this |
+| `streaming.maxWindowMs` | 18 000 | bounds release tail (~window × RTF) and preview cadence |
+| `streaming.previewMinNewMs` | 350 | new audio required before the preview re-decodes |
+
+Silence detection ([silence-tracker.ts](../src/main/audio/silence-tracker.ts))
+floats on a slow-rising noise-floor estimate, clamped so a quiet close-mic
+setup behaves exactly like the fixed thresholds it replaced.
 
 **Exit gate.** On the long-dictation bucket: stop→text p95 for a 60 s clip
 within **1.5×** that of a 5 s clip (versus ~linear today), and corpus `wer`
 regression versus single-shot **≤ 1 point absolute** with
 `insertion_burst` not worse. Escape mid-recording leaves no in-flight
-requests and no partial paste.
+requests and no partial paste. Measured with
+`node scripts/eval.mjs run --sim stream` against a single-shot run of the same
+model, and exercised end to end by the doctor's `--stream-sim` check.
 
 ---
 
@@ -250,22 +235,34 @@ violations from accepted suggestions.
   re-selection in third-party apps is not reliable on Windows. Everything in
   this plan happens *before* delivery.
 
-## Consolidated latency picture (targets, to be measured)
+## Consolidated latency picture (measured 2026-08-21, ST-601)
 
-| Path | Today (tiny/CPU, single-shot) | After roadmap P2 (turbo/GPU) | After Phase S | After S + F |
+Stop→text wall clock per clip on the single-shot path, from the eval harness
+(`latency_ms` in every report = the `/inference` round-trip on the finished
+WAV; the app adds post-process + paste on top, ~tens of ms). Measured columns:
+`eval/reports/2026-08-21-09-41-44-old-defaults.json` (tiny/CPU) and
+`eval/reports/2026-08-21-09-42-02-new-defaults.json` (turbo/GPU) — same
+corpus revision and decoder profile in both.
+
+| Path | tiny/CPU (measured) | turbo-q8_0/GPU (measured) | After Phase S (target) | After S + F (target) |
 |---|---|---|---|---|
-| 5 s utterance | ~1–3 s | ~0.5–1 s | ~0.5–1 s | + ≤0.5 s budget |
-| 60 s dictation | ~10–30 s | ~3–6 s | **~0.5–1.5 s** | + ≤0.5 s budget |
+| 5 s utterance (p50 of 22 clips ≤ 10 s) | 0.46 s | **0.29 s** | ~unchanged | + ≤0.5 s budget |
+| 23 s dictation (clip 0027) | 0.82 s | 0.64 s | — | — |
+| 41 s dictation (clip 0028) | 0.90 s | 1.51 s | — | — |
+| 58 s dictation (clip 0029) | 1.43 s | **1.55 s** | ≤ 1.5× the 5 s p50 | + ≤0.5 s budget |
 
-Numbers are order-of-magnitude expectations to anchor the gates, not claims —
-S.1 and the Phase 1 harness produce the real table, on the real GPU (note the
-Blackwell/CUDA 12.4 PTX-JIT caveat, roadmap open question 2, which gates every
-GPU row above).
+Conditions, GPU column: model `ggml-large-v3-turbo-q8_0`, whisper.cpp v1.9.2
+cublas (CUDA via PTX JIT on the RTX PRO 500 Blackwell laptop GPU), Silero VAD
+on, ST-201 decoder profile (`beam_size 2`, `entropy_thold 2.4`,
+`logprob_thold -1.0`, `temperature_inc 0.2`), 8 threads, `halluc_clips` 0 on
+that run. CPU column: `ggml-tiny` with `--no-gpu`, same VAD and profile.
 
-**Measured 2026-08-21 (harness, TTS corpus, q8_0 on the Blackwell GPU via PTX
-JIT):** 5 s utterance ≈ 0.3 s; 27 s ≈ 0.6 s; 50 s ≈ 1.5 s; 68 s ≈ 1.6 s
-single-shot. The "After roadmap P2" column landed better than expected and
-already meets the Phase S target — **Phase S is deprioritized** (see
-stories.md Épic 6): it only pays on CPU-only machines or much larger models.
-The CPU row confirms the gap (tiny/CPU RTF p95 ≈ 1.1, i.e. slower than
-real-time on long clips).
+Reading: at 58 s the absolute stop→text already sits at the top of the Phase S
+target band (~0.5–1.5 s) without streaming — which is why **Phase S is
+deprioritized** (stories.md Épic 6). The 1.5× ratio gate itself is *not* met
+by single-shot (1.55 s ≈ 5× the 5 s p50, latency still grows with duration);
+Phase S pays only on CPU-only machines or much larger models. The CPU column
+confirms that gap in relative terms (tiny/CPU RTF p95 ≈ 1.1, slower than
+real-time), even though tiny's absolute latencies stay low. Note the caveat
+for the profile freeze: these numbers predate ST-201 only in timestamp, not in
+parameters — both runs already used the profile ST-201 later froze.
