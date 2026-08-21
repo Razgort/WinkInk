@@ -10,7 +10,7 @@ import {
   waitForModifiersRelease,
   writeClipboardTextExcluded
 } from '../win32/api'
-import type { PasteMethod } from '@shared/types'
+import type { PasteChord, PasteMethod, PasteOverride } from '@shared/types'
 
 const log = scoped('paste')
 
@@ -28,6 +28,7 @@ export interface DeliveryOptions {
   restoreClipboardMs: number
   /** Hide the transcript from Win+V history and the cloud clipboard. */
   excludeFromClipboardHistory: boolean
+  overrides: PasteOverride[]
   target: DeliveryTarget | null
 }
 
@@ -54,6 +55,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function normalizeProcess(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/\.exe$/i, '')
+}
+
+/** Pick the paste chord for a captured process name. Unlisted apps get Ctrl+V. */
+export function pasteChordFor(
+  processName: string | undefined,
+  overrides: PasteOverride[]
+): PasteChord {
+  if (!processName) return 'ctrl-v'
+  const needle = normalizeProcess(processName)
+  const hit = overrides.find((entry) => normalizeProcess(entry.processName) === needle)
+  return hit?.chord ?? 'ctrl-v'
+}
+
+function modifiersFor(chord: PasteChord): number[] {
+  return chord === 'ctrl-shift-v' ? [VK.CONTROL, VK.SHIFT] : [VK.CONTROL]
+}
+
 /**
  * Delivers text to whatever had focus when recording started.
  *
@@ -66,7 +89,8 @@ function sleep(ms: number): Promise<void> {
  * Ctrl+V away from their text.
  */
 export async function deliverText(options: DeliveryOptions): Promise<DeliveryResult> {
-  const { text, method, restoreClipboardMs, excludeFromClipboardHistory, target } = options
+  const { text, method, restoreClipboardMs, excludeFromClipboardHistory, overrides, target } =
+    options
   if (!text) return { pasted: false, detail: null }
 
   // Snapshot both flavours so copied rich text survives the round trip.
@@ -123,7 +147,8 @@ export async function deliverText(options: DeliveryOptions): Promise<DeliveryRes
 
   injecting = true
   try {
-    const accepted = sendChord(VK.V, [VK.CONTROL])
+    const chord = pasteChordFor(target?.processName, overrides)
+    const accepted = sendChord(VK.V, modifiersFor(chord))
     if (accepted === 0) {
       log.error('SendInput rejected the paste chord; text is still on the clipboard')
       return { pasted: false, detail: 'Paste was blocked — the text is on the clipboard.' }

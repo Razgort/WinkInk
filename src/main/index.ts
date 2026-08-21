@@ -26,10 +26,14 @@ initLogger()
 const log = scoped('app')
 
 // A second instance would fight over the keyboard hook and the tray icon.
-const gotTheLock = app.requestSingleInstanceLock()
-if (!gotTheLock) {
-  log.warn('another instance is already running, exiting')
-  app.quit()
+// `--doctor` and `--paste-probe` are one-shot checks and must be able to run
+// next to a live app.
+if (!process.argv.includes('--doctor') && !process.argv.includes('--paste-probe')) {
+  const gotTheLock = app.requestSingleInstanceLock()
+  if (!gotTheLock) {
+    log.warn('another instance is already running, exiting')
+    app.quit()
+  }
 }
 
 app.setAppUserModelId('tech.kietus.winkink')
@@ -69,7 +73,7 @@ function wirePipelineEvents(): void {
 
 function wireShortcuts(): void {
   shortcutManager.on('toggle', () => void pipeline.toggle())
-  shortcutManager.on('pushStart', () => void pipeline.start())
+  shortcutManager.on('pushStart', () => void pipeline.start('push-to-talk'))
   shortcutManager.on('pushStop', () => void pipeline.stop())
   shortcutManager.on('cancel', () => void pipeline.cancel())
   shortcutManager.on('captured', (binding) => {
@@ -95,6 +99,13 @@ async function bootstrap(): Promise<void> {
   if (process.argv.includes('--doctor')) {
     const { runDoctor } = await import('./doctor')
     await runDoctor()
+    return
+  }
+
+  // `--paste-probe "<text>"` is a headless delivery check, same boot shape.
+  if (process.argv.includes('--paste-probe')) {
+    const { runPasteProbe } = await import('./paste-probe')
+    await runPasteProbe()
     return
   }
 
