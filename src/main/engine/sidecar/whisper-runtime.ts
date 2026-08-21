@@ -28,7 +28,33 @@ export interface RuntimeProgress {
   total: number
 }
 
+function isLockError(err: unknown): boolean {
+  if (!err || typeof err !== 'object' || !('code' in err)) return false
+  const code = err.code
+  return code === 'EBUSY' || code === 'EPERM' || code === 'ENOTEMPTY'
+}
+
 class WhisperRuntime {
+  private installLocks = 0
+
+  /** True while a CPU/CUDA swap is in flight, so the sidecar must not respawn. */
+  get installing(): boolean {
+    return this.installLocks > 0
+  }
+
+  /**
+   * Holds the install lock around work that must not race a sidecar spawn
+   * (stopping the engine, then replacing its binaries).
+   */
+  async withInstallLock<T>(fn: () => Promise<T>): Promise<T> {
+    this.installLocks++
+    try {
+      return await fn()
+    } finally {
+      this.installLocks--
+    }
+  }
+
   get dir(): string {
     return paths.runtime
   }
@@ -69,6 +95,14 @@ class WhisperRuntime {
     onProgress?: (progress: RuntimeProgress) => void,
     signal?: AbortSignal
   ): Promise<void> {
+    await this.withInstallLock(() => this.installUnlocked(variant, onProgress, signal))
+  }
+
+  private async installUnlocked(
+    variant: RuntimeVariant,
+    onProgress?: (progress: RuntimeProgress) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
     const asset = RUNTIME_ASSETS[variant]
     const staging = join(paths.userData, 'runtime-staging')
     await rm(staging, { recursive: true, force: true })
@@ -93,11 +127,11 @@ class WhisperRuntime {
 
     // The Windows packs wrap everything in a single `Release/` folder.
     const root = await this.resolveArchiveRoot(extracted)
-    await rm(this.dir, { recursive: true, force: true })
-    await mkdir(this.dir, { recursive: true })
-    for (const entry of await readdir(root)) {
-      await rename(join(root, entry), join(this.dir, entry))
-    }
+    // Kill immediately before the swap: the download can take minutes, and a
+    // still-mapped whisper-server.exe (or an orphan from a previous crash)
+    // makes `rmdir` fail with EBUSY.
+    await this.killStaleServers()
+    await this.replaceRuntimeDir(root)
 
     if (!this.isInstalled()) {
       throw new Error(`${SERVER_EXE} missing after extracting ${asset.asset}`)
@@ -122,6 +156,45 @@ class WhisperRuntime {
   }
 
   /**
+   * Swaps `this.dir` for the freshly extracted tree. Windows will not delete a
+   * directory whose executables or CUDA DLLs are still mapped, so we retry and
+   * fall back to renaming the old tree out of the way.
+   */
+  private async replaceRuntimeDir(extractedRoot: string): Promise<void> {
+    await this.removeRuntimeDir()
+    await mkdir(this.dir, { recursive: true })
+    for (const entry of await readdir(extractedRoot)) {
+      await rename(join(extractedRoot, entry), join(this.dir, entry))
+    }
+  }
+
+  private async removeRuntimeDir(): Promise<void> {
+    if (!existsSync(this.dir)) return
+    try {
+      await rm(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+      return
+    } catch (err) {
+      if (!isLockError(err)) throw err
+    }
+
+    const parked = `${this.dir}-old-${Date.now()}`
+    try {
+      await rename(this.dir, parked)
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      throw new Error(
+        `Windows could not replace the speech engine at ${this.dir} because a process still has it open. ${detail}`
+      )
+    }
+    log.warn(`could not delete the old runtime, parked it at ${parked}`)
+    void rm(parked, { recursive: true, force: true, maxRetries: 15, retryDelay: 500 }).catch(
+      (parkErr: unknown) => {
+        log.warn(`left leftover runtime at ${parked}:`, parkErr)
+      }
+    )
+  }
+
+  /**
    * Kills whisper-server processes left behind by a hard crash.
    *
    * Windows does not terminate child processes when the parent dies, so an
@@ -131,12 +204,12 @@ class WhisperRuntime {
    */
   async killStaleServers(): Promise<number> {
     const exe = this.serverExe.replace(/'/g, "''")
-    const script = [
-      `$stale = Get-CimInstance Win32_Process -Filter "Name='${SERVER_EXE}'"`,
-      `  | Where-Object { $_.ExecutablePath -eq '${exe}' }`,
-      `$stale | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+    // powershell.exe -Command treats each newline as a statement terminator, so
+    // a `|` on the next line is an empty pipeline (EmptyPipeElement). One line.
+    const script =
+      `$stale = @(Get-CimInstance Win32_Process -Filter "Name='${SERVER_EXE}'" | Where-Object { $_.ExecutablePath -eq '${exe}' }); ` +
+      `foreach ($p in $stale) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $p.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }; ` +
       `Write-Output $stale.Count`
-    ].join('\n')
 
     try {
       const { stdout } = await execFileAsync(

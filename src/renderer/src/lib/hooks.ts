@@ -41,7 +41,8 @@ export function usePipelineStatus(): PipelineStatus {
     sessionId: null,
     startedAt: null,
     message: null,
-    lastText: null
+    lastText: null,
+    liveText: null
   })
 
   useEffect(() => {
@@ -94,7 +95,19 @@ export function useDownloadProgress(): {
 
   useEffect(() => {
     return api.runtime.onProgress((event) => {
-      setProgress((previous) => ({ ...previous, [event.id]: event }))
+      setProgress((previous) => {
+        // Runtime phases share one slot so "download" does not stay visible
+        // after extract/done. Model downloads stay keyed by catalog id.
+        if (event.kind === 'runtime') {
+          const next: Record<string, DownloadProgress> = {}
+          for (const [key, value] of Object.entries(previous)) {
+            if (value.kind !== 'runtime') next[key] = value
+          }
+          next['runtime'] = event
+          return next
+        }
+        return { ...previous, [event.id]: event }
+      })
     })
   }, [])
 

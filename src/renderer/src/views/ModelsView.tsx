@@ -1,8 +1,8 @@
-import { useMemo, type ReactElement } from 'react'
+import { type ReactElement } from 'react'
 import { api, useDownloadProgress, useModels, useRuntime } from '../lib/hooks'
 import { formatBytes } from '../lib/format'
 import { Badge, Button, Card, EmptyState, ProgressBar, Section } from '../components/ui'
-import type { ModelState, RuntimeVariant } from '@shared/types'
+import type { DownloadProgress, ModelState, RuntimeVariant } from '@shared/types'
 
 const RUNTIME_PHASE_LABEL: Record<string, string> = {
   download: 'Downloading the engine',
@@ -12,14 +12,12 @@ const RUNTIME_PHASE_LABEL: Record<string, string> = {
   error: 'Failed'
 }
 
-function RuntimePanel(): ReactElement {
+function RuntimePanel({ progress }: { progress: Record<string, DownloadProgress> }): ReactElement {
   const { runtime, refresh } = useRuntime()
-  const { progress } = useDownloadProgress()
 
-  const active = useMemo(() => {
-    return Object.values(progress).find((p) => p.kind === 'runtime' && !p.done)
-  }, [progress])
-  const failure = Object.values(progress).find((p) => p.kind === 'runtime' && p.error)
+  const runtimeProgress = progress['runtime']
+  const active = runtimeProgress && !runtimeProgress.done ? runtimeProgress : undefined
+  const failure = runtimeProgress?.error ? runtimeProgress : undefined
 
   const install = async (variant: RuntimeVariant): Promise<void> => {
     await api.runtime.install(variant)
@@ -47,7 +45,13 @@ function RuntimePanel(): ReactElement {
             </div>
             <div>
               <dt className="text-ink-300">Build</dt>
-              <dd className="mt-0.5 font-mono text-ink-100">{runtime.variant ?? 'unknown'}</dd>
+              <dd className="mt-0.5 font-mono text-ink-100">
+                {runtime.variant === 'cublas'
+                  ? 'NVIDIA CUDA'
+                  : runtime.variant === 'cpu'
+                    ? 'CPU'
+                    : (runtime.variant ?? 'unknown')}
+              </dd>
             </div>
             <div>
               <dt className="text-ink-300">Server</dt>
@@ -84,12 +88,21 @@ function RuntimePanel(): ReactElement {
 
         <div className="flex flex-wrap gap-2">
           <Button
-            variant={runtime?.installed ? 'default' : 'primary'}
+            variant={!runtime?.installed ? 'primary' : 'default'}
+            disabled={Boolean(active)}
             onClick={() => void install('cpu')}
           >
-            {runtime?.installed ? 'Reinstall CPU build' : 'Install CPU build (8 MB)'}
+            {runtime?.variant === 'cpu' ? 'Reinstall CPU build' : 'Install CPU build (8 MB)'}
           </Button>
-          <Button onClick={() => void install('cublas')}>Install NVIDIA CUDA build (640 MB)</Button>
+          <Button
+            variant={runtime?.installed && runtime.variant !== 'cublas' ? 'primary' : 'default'}
+            disabled={Boolean(active)}
+            onClick={() => void install('cublas')}
+          >
+            {runtime?.variant === 'cublas'
+              ? 'Reinstall NVIDIA CUDA build'
+              : 'Install NVIDIA CUDA build (640 MB)'}
+          </Button>
         </div>
         <p className="text-xs text-ink-300">
           The CPU build works everywhere and picks the right AVX2 or AVX-512 kernel at load time.
@@ -101,8 +114,15 @@ function RuntimePanel(): ReactElement {
   )
 }
 
-function ModelRow({ model }: { model: ModelState }): ReactElement {
-  const { progress, clear } = useDownloadProgress()
+function ModelRow({
+  model,
+  progress,
+  clear
+}: {
+  model: ModelState
+  progress: Record<string, DownloadProgress>
+  clear: (id: string) => void
+}): ReactElement {
   const download = progress[model.id]
   const downloading = download && !download.done
 
@@ -174,10 +194,11 @@ function ModelRow({ model }: { model: ModelState }): ReactElement {
 
 export function ModelsView(): ReactElement {
   const { models } = useModels()
+  const { progress, clear } = useDownloadProgress()
 
   return (
     <div className="space-y-5">
-      <RuntimePanel />
+      <RuntimePanel progress={progress} />
 
       <Section
         title="Transcription models"
@@ -186,7 +207,9 @@ export function ModelsView(): ReactElement {
         {models.length === 0 ? (
           <EmptyState title="No models in the catalog" />
         ) : (
-          models.map((model) => <ModelRow key={model.id} model={model} />)
+          models.map((model) => (
+            <ModelRow key={model.id} model={model} progress={progress} clear={clear} />
+          ))
         )}
       </Section>
 
