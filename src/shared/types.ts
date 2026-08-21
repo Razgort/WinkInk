@@ -15,10 +15,20 @@ export interface PipelineStatus {
   message: string | null
   /** Text produced by the last completed session. */
   lastText: string | null
+  /** Partial transcript accumulated while recording. Null when idle. */
+  liveText: string | null
 }
 
 /** How the transcript reaches the user's cursor. */
 export type PasteMethod = 'clipboard-paste' | 'clipboard-only'
+
+/** Synthesised paste chord. Windows Terminal swallows plain Ctrl+V. */
+export type PasteChord = 'ctrl-v' | 'ctrl-shift-v'
+
+export interface PasteOverride {
+  processName: string
+  chord: PasteChord
+}
 
 /**
  * A global hotkey expressed in uiohook keycodes so it can be matched on
@@ -67,12 +77,35 @@ export interface Settings {
      * managers skip it. Without this every dictation is persisted by the OS.
      */
     excludeFromClipboardHistory: boolean
+    /**
+     * Per-process paste chord. Windows Terminal and conhost treat Ctrl+V as
+     * literal input, so they default to Ctrl+Shift+V.
+     */
+    overrides: PasteOverride[]
   }
   audio: {
     playSounds: boolean
     /** Minimum recording length; shorter sessions are discarded. */
     minDurationMs: number
     maxDurationMs: number
+  }
+  /**
+   * Live transcription while recording (wispr-parity Phase S). The preview
+   * re-decodes the open window as speech arrives; once the window outgrows
+   * maxWindowMs the latest pause finalizes a span permanently, so the tail
+   * decode at release stays short. Disabled or failed streaming falls back to
+   * a single-shot of the whole buffer.
+   */
+  streaming: {
+    enabled: boolean
+    /** A pause must last at least this long to become a window boundary. */
+    minSilenceMs: number
+    /** Never finalize a span shorter than this. */
+    minSpanMs: number
+    /** Open-window ceiling; beyond it the latest pause closes a span. */
+    maxWindowMs: number
+    /** New audio required before the preview decodes the window again. */
+    previewMinNewMs: number
   }
   postProcess: {
     trimWhitespace: boolean

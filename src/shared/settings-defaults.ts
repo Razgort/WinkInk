@@ -1,6 +1,6 @@
 import type { Settings } from './types'
 
-export const SETTINGS_VERSION = 1
+export const SETTINGS_VERSION = 2
 
 /**
  * Filler words are matched case-insensitively on word boundaries.
@@ -77,12 +77,26 @@ export function defaultSettings(): Settings {
       method: 'clipboard-paste',
       autoPaste: true,
       restoreClipboardMs: 400,
-      excludeFromClipboardHistory: true
+      excludeFromClipboardHistory: true,
+      overrides: [
+        { processName: 'WindowsTerminal.exe', chord: 'ctrl-shift-v' },
+        { processName: 'wt.exe', chord: 'ctrl-shift-v' },
+        { processName: 'conhost.exe', chord: 'ctrl-shift-v' }
+      ]
     },
     audio: {
       playSounds: true,
       minDurationMs: 350,
       maxDurationMs: 300_000
+    },
+    streaming: {
+      enabled: true,
+      minSilenceMs: 600,
+      minSpanMs: 4_000,
+      // Bounds both the release tail (~maxWindow x RTF of wait) and the
+      // preview refresh cadence; 18 s costs ~1.5-2 s worst case on GPU.
+      maxWindowMs: 18_000,
+      previewMinNewMs: 350
     },
     postProcess: {
       trimWhitespace: true,
@@ -94,11 +108,14 @@ export function defaultSettings(): Settings {
     whisper: {
       threads: 0,
       useGpu: true,
+      // ST-201 (eval/reports/st-201-sweep.json): beam 1/5 improved real WER a
+      // little and failed the rtf p95 gate. Keep 2.
       beamSize: 2,
       suppressNonSpeech: true,
       noSpeechThreshold: 0.6,
-      // whisper.cpp's own defaults; the fallback ladder retries at higher
-      // temperature when a window decodes badly instead of emitting garbage.
+      // whisper.cpp defaults. ST-201: entropy 2.8 matched real WER; logprob
+      // -0.5 did not help. Ladder retries at temperature + temperatureInc
+      // when a window is high-entropy or low-logprob. 0 failed rtf p95.
       entropyThold: 2.4,
       logprobThold: -1.0,
       temperatureInc: 0.2,

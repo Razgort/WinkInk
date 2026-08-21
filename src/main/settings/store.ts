@@ -31,7 +31,16 @@ function deepMerge<T>(base: T, patch: unknown): T {
 type Migration = (raw: Record<string, unknown>) => Record<string, unknown>
 
 /** Indexed by the version being migrated *from*. */
-const migrations: Record<number, Migration> = {}
+const migrations: Record<number, Migration> = {
+  // v1 -> v2: streaming moved from pause-cut segments (minSegmentMs,
+  // maxSegmentMs, segmentPadMs) to a sliding window. Keep the user's on/off
+  // choice, drop the old tuning so the new defaults apply.
+  1: (raw) => {
+    const { streaming, ...rest } = raw
+    const enabled = isPlainObject(streaming) ? streaming.enabled : undefined
+    return typeof enabled === 'boolean' ? { ...rest, streaming: { enabled } } : rest
+  }
+}
 
 class SettingsStore extends EventEmitter {
   private current: Settings = defaultSettings()
