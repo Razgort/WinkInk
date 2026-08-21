@@ -11,7 +11,7 @@ import {
   TextField,
   Toggle
 } from '../components/ui'
-import type { PasteMethod, WordReplacement } from '@shared/types'
+import type { PasteChord, PasteMethod, PasteOverride, WordReplacement } from '@shared/types'
 
 const LANGUAGES: { value: string; label: string }[] = [
   { value: 'auto', label: 'Detect automatically' },
@@ -36,8 +36,91 @@ const PASTE_METHODS: { value: PasteMethod; label: string }[] = [
   { value: 'clipboard-only', label: 'Copy only, do not paste' }
 ]
 
+const PASTE_CHORDS: { value: PasteChord; label: string }[] = [
+  { value: 'ctrl-v', label: 'Ctrl+V' },
+  { value: 'ctrl-shift-v', label: 'Ctrl+Shift+V' }
+]
+
 function randomId(): string {
   return Math.random().toString(36).slice(2, 10)
+}
+
+function PasteOverrideEditor({
+  overrides,
+  onChange
+}: {
+  overrides: PasteOverride[]
+  onChange: (next: PasteOverride[]) => void
+}): ReactElement {
+  const [processName, setProcessName] = useState('')
+  const [chord, setChord] = useState<PasteChord>('ctrl-shift-v')
+
+  const add = (): void => {
+    const trimmed = processName.trim()
+    if (!trimmed) return
+    const withoutDup = overrides.filter(
+      (entry) => entry.processName.toLowerCase() !== trimmed.toLowerCase()
+    )
+    onChange([...withoutDup, { processName: trimmed, chord }])
+    setProcessName('')
+  }
+
+  return (
+    <div className="space-y-3 px-5 py-4">
+      <div>
+        <div className="text-[13px] text-ink-100">Per-app paste chord</div>
+        <p className="mt-0.5 text-xs text-ink-300">
+          Windows Terminal treats Ctrl+V as text. Map a process name to Ctrl+Shift+V.
+        </p>
+      </div>
+      {overrides.length > 0 && (
+        <ul className="space-y-2">
+          {overrides.map((entry) => (
+            <li
+              key={entry.processName}
+              className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-800 px-3 py-2"
+            >
+              <code className="flex-1 truncate text-xs">{entry.processName}</code>
+              <Select
+                value={entry.chord}
+                options={PASTE_CHORDS}
+                onChange={(nextChord) =>
+                  onChange(
+                    overrides.map((row) =>
+                      row.processName === entry.processName ? { ...row, chord: nextChord } : row
+                    )
+                  )
+                }
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  onChange(overrides.filter((row) => row.processName !== entry.processName))
+                }
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <label className="mb-1 block text-[11px] text-ink-300">Process</label>
+          <TextField
+            value={processName}
+            onChange={setProcessName}
+            placeholder="WindowsTerminal.exe"
+          />
+        </div>
+        <Select value={chord} options={PASTE_CHORDS} onChange={setChord} />
+        <Button onClick={add} disabled={!processName.trim()}>
+          Add
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 function ReplacementEditor({
@@ -252,6 +335,51 @@ export function SettingsView(): ReactElement {
             onChange={(suppressNonSpeech) => void patch({ whisper: { suppressNonSpeech } })}
           />
         </Row>
+        <Row
+          label="Entropy threshold"
+          hint="Retry the window at a higher temperature above this entropy. ST-201 kept 2.4."
+        >
+          <NumberField
+            value={settings.whisper.entropyThold}
+            min={0}
+            max={5}
+            step={0.1}
+            onChange={(entropyThold) => void patch({ whisper: { entropyThold } })}
+          />
+        </Row>
+        <Row
+          label="Log-probability threshold"
+          hint="Retry when mean token log-probability drops below this. ST-201 kept -1.0."
+        >
+          <NumberField
+            value={settings.whisper.logprobThold}
+            min={-5}
+            max={0}
+            step={0.1}
+            onChange={(logprobThold) => void patch({ whisper: { logprobThold } })}
+          />
+        </Row>
+        <Row
+          label="Temperature step"
+          hint="Fallback ladder increment. 0 disables retries. ST-201 kept 0.2."
+        >
+          <NumberField
+            value={settings.whisper.temperatureInc}
+            min={0}
+            max={1}
+            step={0.1}
+            onChange={(temperatureInc) => void patch({ whisper: { temperatureInc } })}
+          />
+        </Row>
+        <Row
+          label="No context across windows"
+          hint="Only sessions longer than 30 s. Changing this reloads the model."
+        >
+          <Toggle
+            checked={settings.whisper.noContext}
+            onChange={(noContext) => void patch({ whisper: { noContext } })}
+          />
+        </Row>
       </Section>
 
       <Section
@@ -284,6 +412,21 @@ export function SettingsView(): ReactElement {
             onChange={(restoreClipboardMs) => void patch({ paste: { restoreClipboardMs } })}
           />
         </Row>
+        <Row
+          label="Hide from clipboard history"
+          hint="Asks Windows not to put the transcript in Win+V history."
+        >
+          <Toggle
+            checked={settings.paste.excludeFromClipboardHistory}
+            onChange={(excludeFromClipboardHistory) =>
+              void patch({ paste: { excludeFromClipboardHistory } })
+            }
+          />
+        </Row>
+        <PasteOverrideEditor
+          overrides={settings.paste.overrides}
+          onChange={(overrides) => void patch({ paste: { overrides } })}
+        />
       </Section>
 
       <Section
