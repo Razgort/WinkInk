@@ -406,7 +406,13 @@ dictation bucket not regressed.
 
 ---
 
-## Phase 6 — Draft/refine (deferred)
+## Phase 6 — Draft/refine (SUPERSEDED)
+
+> Superseded by [wispr-parity.md](wispr-parity.md): Phase S (incremental
+> transcription during recording) captures the latency win without hypothesis
+> revision, and Phase F (budgeted local LLM formatting pass) captures the
+> output-quality win without a draft. The analysis below is kept for the
+> record.
 
 Two-pass "small model streams a draft, large model refines" is **overlay-only**.
 Replacing text already pasted into a third-party app is not reliably possible on
@@ -453,9 +459,12 @@ installs alone and only change the default for fresh ones).
    `temperature_inc`, `prompt`, `carry_initial_prompt`, `entropy_thold`,
    `logprob_thold`, `no_speech_thold`, `suppress_nst` / `suppress_non_speech`,
    `max_len`, `no_timestamps`, `max_context`, and all `vad_*` tuning fields.
-   Launch-only: the **model** and `no_context` (plus `--vad`/`--vad-model`
-   enablement). **Consequence:** per-app language and decoder profiles are
-   free — one server, params per request; only a model switch costs a restart.
+   Launch-only: the **model** (plus `--vad`/`--vad-model` enablement).
+   **Caveat found by the harness:** the v1.9.2 *binary* has no `--no-context`
+   flag despite the master README listing one — `--max-context 0` is the exact
+   equivalent (and `max_context` is also per-request). **Consequence:** per-app
+   language and decoder profiles are free — one server, params per request;
+   only a model switch costs a restart.
    The earlier README-based pessimism in Phase 2's preamble is obsolete; P2.2
    remains valid for defaults, but P2.1 is done.
 2. **Release assets — ANSWERED (v1.9.2, 2026-08-04, sha256 from the GitHub
