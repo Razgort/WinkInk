@@ -1,0 +1,48 @@
+{
+  "name": "winkink",
+  "productName": "WinkInk",
+  "version": "0.1.0",
+  "description": "Voice-to-text for Windows. Local whisper.cpp transcription, global push-to-talk, paste at the cursor. A TypeScript reimplementation of VoiceInk.",
+  "license": "GPL-3.0-or-later",
+  "author": "Alexandre Moulay <alexandre.moulay@kietus.tech>",
+  "main": "./out/main/index.js",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "npm run typecheck && electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit",
+    "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"*.{json,yml,md}\"",
+    "package": "npm run build && electron-builder --win --publish never",
+    "doctor": "electron-vite build && electron . --doctor"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "electron-log": "^5.4.4",
+    "electron-updater": "^6.8.9",
+    "koffi": "^3.1.6",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^5.0.0",
+    "prettier": "^3.9.6",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "tailwindcss": "^4.3.3",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.0"
+  }
+}

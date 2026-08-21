@@ -1,0 +1,44 @@
+appId: tech.kietus.winkink
+productName: WinkInk
+copyright: Copyright (C) 2026 Alexandre Moulay
+
+directories:
+  buildResources: resources
+  output: release
+
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+  - '!**/{.eslintrc,.prettierrc,tsconfig*.json}'
+
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+
+# Native addons cannot be loaded from inside an asar archive. koffi resolves
+# its own binary from disk, so its whole package is unpacked as well.
+asarUnpack:
+  - '**/*.node'
+  - '**/node_modules/koffi/**'
+  - '**/node_modules/better-sqlite3/**'
+  - '**/node_modules/uiohook-napi/**'
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icon.png
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: WinkInk
+  deleteAppDataOnUninstall: false
+
+publish: null

@@ -1,0 +1,99 @@
+@import 'tailwindcss';
+
+/*
+ * Dark-first palette. WinkInk is a background utility: the window is a
+ * configuration surface, not a place to spend the day, so contrast is high and
+ * ornament is minimal.
+ */
+@theme {
+  --color-ink-950: #08080b;
+  --color-ink-900: #0b0b0f;
+  --color-ink-850: #101016;
+  --color-ink-800: #16161d;
+  --color-ink-700: #1f1f28;
+  --color-ink-600: #2c2c38;
+  --color-ink-500: #3d3d4d;
+  --color-ink-300: #8b8b9c;
+  --color-ink-200: #b8b8c6;
+  --color-ink-100: #e5e5ea;
+
+  --color-accent-500: #6f7bff;
+  --color-accent-400: #8b95ff;
+  --color-accent-300: #aab1ff;
+
+  --color-live-500: #ff4d5e;
+  --color-good-500: #34d17f;
+  --color-warn-500: #f5b544;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-ink-900);
+    color: var(--color-ink-100);
+    font-family:
+      'Segoe UI Variable Display',
+      'Segoe UI',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-ink-600);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-ink-500);
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-400);
+    outline-offset: 2px;
+  }
+}
+
+/* The frameless mini recorder needs a fully transparent page. */
+body.mini {
+  background-color: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+}

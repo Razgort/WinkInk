@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+    />
+    <title>WinkInk audio host</title>
+  </head>
+  <body>
+    <!--
+      Headless window. It exists only to own the microphone capture graph,
+      which needs a renderer context that keeps running while the app is
+      hidden in the tray.
+    -->
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
