@@ -134,7 +134,13 @@ The harness currently re-implements request params; drift is a real risk.
   explicit opt-in.
 - **Deps:** none. **Effort:** 0.25 d.
 
-## Épic 6 — Streaming latency (wispr-parity Phase S)
+## Épic 6 — Streaming latency (wispr-parity Phase S) — DEPRIORITIZED
+
+> **Measured 2026-08-21:** with the CUDA runtime and `large-v3-turbo-q8_0`, a
+> 68 s clip transcribes in ~1.5 s single-shot (RTF ≈ 0.02) on this machine.
+> Wispr-parity's Phase S latency target is already met without streaming.
+> This épic only matters for CPU-only machines or much larger models — keep
+> ST-601/602 (cheap, useful anyway), defer ST-603/604 until a measured need.
 
 ### ST-601 · Latency baseline on the long bucket (S.1)
 - **Scope:** stop→text wall clock as f(duration) from existing reports

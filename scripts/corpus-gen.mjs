@@ -141,7 +141,10 @@ const speechJobs = CLIPS.filter((c) => c.kind === 'speech').map((c) => ({
 }))
 
 const jobsFile = join(AUDIO, '_tts-jobs.json')
-writeFileSync(jobsFile, JSON.stringify(speechJobs), 'utf8')
+// BOM required: Windows PowerShell 5.1 reads BOM-less files as ANSI, which
+// turns every UTF-8 accent into mojibake the TTS then speaks aloud
+// ("é" -> "Ã©" -> Hortense saying "symbole copyright").
+writeFileSync(jobsFile, '﻿' + JSON.stringify(speechJobs), 'utf8')
 
 // SAPI via COM works identically in Windows PowerShell 5.1 and pwsh; COM is
 // used (not System.Speech) so no assembly loading is involved.

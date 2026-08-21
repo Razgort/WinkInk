@@ -261,3 +261,11 @@ Numbers are order-of-magnitude expectations to anchor the gates, not claims —
 S.1 and the Phase 1 harness produce the real table, on the real GPU (note the
 Blackwell/CUDA 12.4 PTX-JIT caveat, roadmap open question 2, which gates every
 GPU row above).
+
+**Measured 2026-08-21 (harness, TTS corpus, q8_0 on the Blackwell GPU via PTX
+JIT):** 5 s utterance ≈ 0.3 s; 27 s ≈ 0.6 s; 50 s ≈ 1.5 s; 68 s ≈ 1.6 s
+single-shot. The "After roadmap P2" column landed better than expected and
+already meets the Phase S target — **Phase S is deprioritized** (see
+stories.md Épic 6): it only pays on CPU-only machines or much larger models.
+The CPU row confirms the gap (tiny/CPU RTF p95 ≈ 1.1, i.e. slower than
+real-time on long clips).
